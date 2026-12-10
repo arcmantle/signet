@@ -23,6 +23,45 @@ import { applyTheme } from '../theme/theme-engine';
 import { shadowReset } from '../styles/shared';
 import type { SignetThreadList } from './signet-thread-list';
 
+type ResizeMode = 'split-right' | 'split-bottom' | 'drawer';
+
+interface PaneSizes {
+  splitRightPx: number;
+  splitBottomPct: number;
+  drawerWidthPx: number;
+}
+
+const PANE_SIZES_KEY = 'signet:pane-sizes';
+const DEFAULT_PANE_SIZES: PaneSizes = {
+  splitRightPx: 360,
+  splitBottomPct: 40,
+  drawerWidthPx: 0,
+};
+
+function loadPaneSizes(): PaneSizes {
+  try {
+    const raw = localStorage.getItem(PANE_SIZES_KEY);
+    if (!raw) return { ...DEFAULT_PANE_SIZES };
+    const parsed = JSON.parse(raw) as Partial<PaneSizes>;
+    return {
+      splitRightPx:
+        typeof parsed.splitRightPx === 'number' && Number.isFinite(parsed.splitRightPx) && parsed.splitRightPx >= 240
+          ? parsed.splitRightPx
+          : DEFAULT_PANE_SIZES.splitRightPx,
+      splitBottomPct:
+        typeof parsed.splitBottomPct === 'number' && Number.isFinite(parsed.splitBottomPct) && parsed.splitBottomPct >= 10 && parsed.splitBottomPct <= 85
+          ? parsed.splitBottomPct
+          : DEFAULT_PANE_SIZES.splitBottomPct,
+      drawerWidthPx:
+        typeof parsed.drawerWidthPx === 'number' && Number.isFinite(parsed.drawerWidthPx) && parsed.drawerWidthPx >= 0
+          ? parsed.drawerWidthPx
+          : DEFAULT_PANE_SIZES.drawerWidthPx,
+    };
+  } catch {
+    return { ...DEFAULT_PANE_SIZES };
+  }
+}
+
 @customElement('signet-app')
 export class SignetApp extends LitElement {
   @state() private authChecked = false;
@@ -66,11 +105,14 @@ export class SignetApp extends LitElement {
   @state() private helpDrawerOpen = false;
   @state() private helpTopicId = '';
   @state() private attachmentPreview: { messageId: string; attachments: AttachmentItem[]; index: number } | null = null;
+  @state() private paneSizes: PaneSizes = loadPaneSizes();
+  @state() private activeResize: ResizeMode | null = null;
 
   private unsubscribeSse: (() => void) | null = null;
   private workspaceLoaded = false;
   private openThreadSeq = 0;
   private threadCache = new Map<string, ThreadDetail>();
+  private pendingResizeValue: number | null = null;
 
   private readonly router = new SignetRouter(
     this,
@@ -296,10 +338,91 @@ export class SignetApp extends LitElement {
         min-height: 0;
         min-width: 0;
       }
+      .mail-workspace.is-resizing signet-thread-list,
+      .mail-workspace.is-resizing signet-thread-view {
+        pointer-events: none;
+        user-select: none;
+      }
+      .mail-workspace.is-resizing.resizing-col {
+        cursor: col-resize;
+      }
+      .mail-workspace.is-resizing.resizing-row {
+        cursor: row-resize;
+      }
+      .resize-handle {
+        display: none;
+        position: relative;
+        align-items: center;
+        justify-content: center;
+        touch-action: none;
+        user-select: none;
+        outline: none;
+        overflow: visible;
+      }
+      .resize-handle::before,
+      .resize-handle::after {
+        content: '';
+        position: absolute;
+        pointer-events: none;
+        transition: background 0.14s ease, opacity 0.14s ease, transform 0.14s ease;
+      }
+      /* Vertical split & drawer resize handle */
+      .resize-handle-col::before,
+      .resize-handle-drawer::before {
+        top: 0;
+        bottom: 0;
+        left: 50%;
+        width: 2px;
+        transform: translateX(-50%);
+        background: transparent;
+      }
+      .resize-handle-col::after,
+      .resize-handle-drawer::after {
+        width: 3px;
+        height: 34px;
+        border-radius: 999px;
+        background: var(--border-strong);
+        opacity: 0.45;
+      }
+      /* Horizontal split resize handle */
+      .resize-handle-row::before {
+        left: 0;
+        right: 0;
+        top: 50%;
+        height: 2px;
+        transform: translateY(-50%);
+        background: transparent;
+      }
+      .resize-handle-row::after {
+        height: 3px;
+        width: 34px;
+        border-radius: 999px;
+        background: var(--border-strong);
+        opacity: 0.45;
+      }
+      .resize-handle:hover::before,
+      .resize-handle:focus-visible::before,
+      .resize-handle.active::before {
+        background: var(--accent);
+      }
+      .resize-handle:hover::after,
+      .resize-handle:focus-visible::after,
+      .resize-handle.active::after {
+        background: var(--accent);
+        opacity: 1;
+      }
       /* 1. Classic Split Right */
       .mail-workspace.layout-split-right {
-        grid-template-columns: 360px minmax(0, 1fr);
+        grid-template-columns: clamp(240px, var(--split-right-width, 360px), calc(100% - 320px)) 0px minmax(0, 1fr);
         grid-template-rows: minmax(0, 1fr);
+      }
+      .mail-workspace.layout-split-right .resize-handle-col {
+        display: flex;
+        width: 10px;
+        margin-left: -5px;
+        height: 100%;
+        z-index: 10;
+        cursor: col-resize;
       }
       /* 2. Top-Bottom Split */
       .mail-workspace.layout-split-bottom {
@@ -307,7 +430,15 @@ export class SignetApp extends LitElement {
         grid-template-rows: minmax(0, 1fr);
       }
       .mail-workspace.layout-split-bottom.has-thread {
-        grid-template-rows: 40% minmax(0, 1fr);
+        grid-template-rows: clamp(140px, var(--split-bottom-height, 40%), calc(100% - 180px)) 0px minmax(0, 1fr);
+      }
+      .mail-workspace.layout-split-bottom.has-thread .resize-handle-row {
+        display: flex;
+        height: 10px;
+        margin-top: -5px;
+        width: 100%;
+        z-index: 10;
+        cursor: row-resize;
       }
       .mail-workspace.layout-split-bottom:not(.has-thread) signet-thread-view {
         display: none;
@@ -334,19 +465,32 @@ export class SignetApp extends LitElement {
       .mail-workspace.layout-drawer signet-thread-view {
         display: none;
       }
+      .mail-workspace.layout-drawer.has-thread {
+        --effective-drawer-width: clamp(360px, var(--drawer-width, min(940px, 74%)), calc(100% - 48px));
+      }
       .mail-workspace.layout-drawer.has-thread signet-thread-view {
         display: flex;
         position: absolute;
         top: 0;
         right: 0;
         bottom: 0;
-        width: min(940px, 74%);
+        width: var(--effective-drawer-width);
         z-index: 15;
         background: var(--bg-surface);
         --bg-canvas: var(--bg-surface);
         backdrop-filter: blur(20px);
         border-left: 1px solid var(--border-strong);
         box-shadow: -18px 0 56px rgba(0, 0, 0, 0.55);
+      }
+      .mail-workspace.layout-drawer.has-thread .resize-handle-drawer {
+        display: flex;
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        right: calc(var(--effective-drawer-width) - 5px);
+        width: 10px;
+        z-index: 18;
+        cursor: col-resize;
       }
       .drawer-scrim {
         display: none;
@@ -366,10 +510,13 @@ export class SignetApp extends LitElement {
           grid-template-columns: 220px minmax(0, 1fr);
         }
         .mail-workspace.layout-split-right {
-          grid-template-columns: 310px minmax(0, 1fr);
+          grid-template-columns: clamp(240px, var(--split-right-width, 310px), calc(100% - 300px)) 0px minmax(0, 1fr);
         }
       }
       @media (max-width: 900px) {
+        .resize-handle {
+          display: none !important;
+        }
         .shell {
           grid-template-columns: 1fr;
         }
@@ -1019,13 +1166,157 @@ export class SignetApp extends LitElement {
     this.workspaceLoaded = false;
   }
 
+  private savePaneSizes(next: PaneSizes) {
+    this.paneSizes = next;
+    try {
+      localStorage.setItem(PANE_SIZES_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  private handleResizePointerDown(mode: ResizeMode, e: PointerEvent) {
+    if (e.button !== 0) return;
+    const handle = e.currentTarget as HTMLElement | null;
+    const workspace = handle?.closest('.mail-workspace') as HTMLElement | null;
+    if (!handle || !workspace) return;
+
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    this.activeResize = mode;
+    this.pendingResizeValue = null;
+
+    const rect = workspace.getBoundingClientRect();
+
+    const onMove = (ev: PointerEvent) => {
+      if (mode === 'split-right') {
+        const maxPx = Math.max(240, Math.floor(rect.width - 320));
+        const px = Math.max(240, Math.min(maxPx, Math.round(ev.clientX - rect.left)));
+        this.pendingResizeValue = px;
+        workspace.style.setProperty('--split-right-width', `${px}px`);
+      } else if (mode === 'split-bottom') {
+        const minY = 140;
+        const maxY = Math.max(minY, rect.height - 180);
+        const y = Math.max(minY, Math.min(maxY, ev.clientY - rect.top));
+        const pct = Math.round((y / Math.max(1, rect.height)) * 1000) / 10;
+        this.pendingResizeValue = pct;
+        workspace.style.setProperty('--split-bottom-height', `${pct}%`);
+      } else if (mode === 'drawer') {
+        const maxW = Math.max(360, Math.floor(rect.width - 48));
+        const w = Math.max(360, Math.min(maxW, Math.round(rect.right - ev.clientX)));
+        this.pendingResizeValue = w;
+        workspace.style.setProperty('--drawer-width', `${w}px`);
+      }
+    };
+
+    const finish = (ev: PointerEvent) => {
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', finish);
+      handle.removeEventListener('pointercancel', finish);
+      if (handle.hasPointerCapture(ev.pointerId)) {
+        try {
+          handle.releasePointerCapture(ev.pointerId);
+        } catch {
+          // ignore
+        }
+      }
+
+      const finalVal = this.pendingResizeValue;
+      this.pendingResizeValue = null;
+      this.activeResize = null;
+
+      if (finalVal !== null) {
+        if (mode === 'split-right') {
+          this.savePaneSizes({ ...this.paneSizes, splitRightPx: finalVal });
+        } else if (mode === 'split-bottom') {
+          this.savePaneSizes({ ...this.paneSizes, splitBottomPct: finalVal });
+        } else if (mode === 'drawer') {
+          this.savePaneSizes({ ...this.paneSizes, drawerWidthPx: finalVal });
+        }
+      }
+    };
+
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', finish);
+    handle.addEventListener('pointercancel', finish);
+  }
+
+  private handleResetPaneSize(mode: ResizeMode) {
+    if (mode === 'split-right') {
+      this.savePaneSizes({ ...this.paneSizes, splitRightPx: DEFAULT_PANE_SIZES.splitRightPx });
+    } else if (mode === 'split-bottom') {
+      this.savePaneSizes({ ...this.paneSizes, splitBottomPct: DEFAULT_PANE_SIZES.splitBottomPct });
+    } else if (mode === 'drawer') {
+      this.savePaneSizes({ ...this.paneSizes, drawerWidthPx: DEFAULT_PANE_SIZES.drawerWidthPx });
+    }
+  }
+
+  private handleResizeKeyDown(mode: ResizeMode, e: KeyboardEvent) {
+    const workspace = (e.currentTarget as HTMLElement | null)?.closest('.mail-workspace') as HTMLElement | null;
+    if (!workspace) return;
+    const rect = workspace.getBoundingClientRect();
+
+    if (mode === 'split-right' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = e.key === 'ArrowRight' ? 24 : -24;
+      const maxPx = Math.max(240, Math.floor(rect.width - 320));
+      const next = Math.max(240, Math.min(maxPx, this.paneSizes.splitRightPx + delta));
+      this.savePaneSizes({ ...this.paneSizes, splitRightPx: next });
+    } else if (mode === 'split-bottom' && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = e.key === 'ArrowDown' ? 3 : -3;
+      const next = Math.max(15, Math.min(80, Math.round((this.paneSizes.splitBottomPct + delta) * 10) / 10));
+      this.savePaneSizes({ ...this.paneSizes, splitBottomPct: next });
+    } else if (mode === 'drawer' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      e.stopPropagation();
+      const currentW =
+        this.paneSizes.drawerWidthPx > 0
+          ? this.paneSizes.drawerWidthPx
+          : Math.min(940, Math.round(rect.width * 0.74));
+      const delta = e.key === 'ArrowLeft' ? 28 : -28;
+      const maxW = Math.max(360, Math.floor(rect.width - 48));
+      const next = Math.max(360, Math.min(maxW, currentW + delta));
+      this.savePaneSizes({ ...this.paneSizes, drawerWidthPx: next });
+    } else if (e.key === 'Enter' || e.key === '0') {
+      e.preventDefault();
+      e.stopPropagation();
+      this.handleResetPaneSize(mode);
+    }
+  }
+
   private renderMailSplitView() {
     const layout: InboxLayout = this.userSettings.inboxLayout ?? 'split-right';
     const isWideList = layout !== 'split-right';
     const hasThread = Boolean(this.selectedThreadId || this.selectedThread);
+    const resizingClass = this.activeResize
+      ? `is-resizing ${this.activeResize === 'split-bottom' ? 'resizing-row' : 'resizing-col'}`
+      : '';
+    const splitRightPx =
+      this.activeResize === 'split-right' && this.pendingResizeValue !== null
+        ? this.pendingResizeValue
+        : this.paneSizes.splitRightPx;
+    const splitBottomPct =
+      this.activeResize === 'split-bottom' && this.pendingResizeValue !== null
+        ? this.pendingResizeValue
+        : this.paneSizes.splitBottomPct;
+    const drawerWidthPx =
+      this.activeResize === 'drawer' && this.pendingResizeValue !== null
+        ? this.pendingResizeValue
+        : this.paneSizes.drawerWidthPx;
+    const workspaceStyle = [
+      `--split-right-width:${splitRightPx}px`,
+      `--split-bottom-height:${splitBottomPct}%`,
+      `--drawer-width:${drawerWidthPx > 0 ? `${drawerWidthPx}px` : 'min(940px, 74%)'}`,
+    ].join(';');
 
     return html`
-      <div class="mail-workspace layout-${layout} ${hasThread ? 'has-thread' : ''}">
+      <div
+        class="mail-workspace layout-${layout} ${hasThread ? 'has-thread' : ''} ${resizingClass}"
+        style=${workspaceStyle}
+      >
         <signet-thread-list
           .threads=${this.threads}
           .allTags=${this.tags}
@@ -1055,7 +1346,43 @@ export class SignetApp extends LitElement {
             this.navigateToThread(e.detail.threadId)}
         ></signet-thread-list>
 
+        <div
+          class="resize-handle resize-handle-col ${this.activeResize === 'split-right' ? 'active' : ''}"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize inbox list width"
+          tabindex="0"
+          title="Drag to resize inbox list · Double-click to reset"
+          @pointerdown=${(e: PointerEvent) => this.handleResizePointerDown('split-right', e)}
+          @dblclick=${() => this.handleResetPaneSize('split-right')}
+          @keydown=${(e: KeyboardEvent) => this.handleResizeKeyDown('split-right', e)}
+        ></div>
+
+        <div
+          class="resize-handle resize-handle-row ${this.activeResize === 'split-bottom' ? 'active' : ''}"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize inbox list height"
+          tabindex="0"
+          title="Drag to resize inbox list height · Double-click to reset"
+          @pointerdown=${(e: PointerEvent) => this.handleResizePointerDown('split-bottom', e)}
+          @dblclick=${() => this.handleResetPaneSize('split-bottom')}
+          @keydown=${(e: KeyboardEvent) => this.handleResizeKeyDown('split-bottom', e)}
+        ></div>
+
         <div class="drawer-scrim" @click=${() => this.closeCurrentThread()}></div>
+
+        <div
+          class="resize-handle resize-handle-drawer ${this.activeResize === 'drawer' ? 'active' : ''}"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize reading drawer width"
+          tabindex="0"
+          title="Drag to resize reading drawer · Double-click to reset"
+          @pointerdown=${(e: PointerEvent) => this.handleResizePointerDown('drawer', e)}
+          @dblclick=${() => this.handleResetPaneSize('drawer')}
+          @keydown=${(e: KeyboardEvent) => this.handleResizeKeyDown('drawer', e)}
+        ></div>
 
         <signet-thread-view
           .thread=${this.selectedThread}
