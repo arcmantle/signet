@@ -1,7 +1,7 @@
 import { LitElement, css, html } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { api } from '../api/client';
-import { DEFAULT_USER_SETTINGS, type ApiTokenItem, type UserSettings } from '../api/types';
+import { DEFAULT_USER_SETTINGS, type ApiTokenItem, type InboxLayout, type UserSettings } from '../api/types';
 import { shadowReset } from '../styles/shared';
 
 @customElement('signet-user-settings')
@@ -435,7 +435,30 @@ export class SignetUserSettings extends LitElement {
 
         <section class="card">
           <h2>Inbox &amp; Workflow</h2>
-          <p class="sub">Personalize list density, AI previews, and keyboard navigation.</p>
+          <p class="sub">Personalize reading layout, list density, AI previews, and keyboard navigation.</p>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-title">Inbox Reading Layout</div>
+              <div class="setting-desc">Switch between side-by-side split, top-bottom split, full-width single pane, or slide-over drawer.</div>
+            </div>
+            <div class="setting-control">
+              <signet-select
+                .value=${s.inboxLayout ?? 'split-right'}
+                .options=${[
+                  { value: 'split-right', label: 'Split Right (List + Right Reader)' },
+                  { value: 'split-bottom', label: 'Split Bottom (Top List + Bottom Reader)' },
+                  { value: 'list-only', label: 'Single Pane (Full-Width List / Reader)' },
+                  { value: 'drawer', label: 'Slide-Over Drawer (Full List + Overlay Reader)' },
+                ]}
+                @change=${(e: CustomEvent<{ value: string }>) =>
+                  void this.persist({
+                    ...s,
+                    inboxLayout: e.detail.value as InboxLayout,
+                  })}
+              ></signet-select>
+            </div>
+          </div>
 
           <div class="setting-row">
             <div class="setting-info">

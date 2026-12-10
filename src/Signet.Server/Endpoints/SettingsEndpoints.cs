@@ -14,7 +14,8 @@ public static class SettingsEndpoints
         bool MarkReadOnOpen,
         bool KeyboardShortcutsEnabled,
         bool ShowAiSummariesInList,
-        bool CompactListDensity);
+        bool CompactListDensity,
+        string? InboxLayout = null);
 
     public sealed record TrustDomainRequest(string Domain);
 
@@ -48,6 +49,12 @@ public static class SettingsEndpoints
             s.KeyboardShortcutsEnabled = req.KeyboardShortcutsEnabled;
             s.ShowAiSummariesInList = req.ShowAiSummariesInList;
             s.CompactListDensity = req.CompactListDensity;
+            if (!string.IsNullOrWhiteSpace(req.InboxLayout))
+            {
+                s.InboxLayout = req.InboxLayout is "split-right" or "split-bottom" or "list-only" or "drawer"
+                    ? req.InboxLayout
+                    : "split-right";
+            }
             s.UpdatedAt = DateTimeOffset.UtcNow;
 
             await db.SaveChangesAsync(ct);
@@ -146,6 +153,7 @@ public static class SettingsEndpoints
             s.KeyboardShortcutsEnabled,
             s.ShowAiSummariesInList,
             s.CompactListDensity,
+            s.InboxLayout,
             s.UpdatedAt
         };
 }

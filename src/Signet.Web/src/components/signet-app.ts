@@ -8,6 +8,7 @@ import type {
   AttachmentItem,
   BulkThreadActionPayload,
   DraftItem,
+  InboxLayout,
   MessageDetail,
   SavedViewItem,
   TagItem,
@@ -274,7 +275,7 @@ export class SignetApp extends LitElement {
         position: relative;
         z-index: 1;
         display: grid;
-        grid-template-columns: 240px 360px minmax(0, 1fr);
+        grid-template-columns: 240px minmax(0, 1fr);
         grid-template-rows: minmax(0, 1fr);
         height: 100dvh;
         overflow: hidden;
@@ -283,20 +284,93 @@ export class SignetApp extends LitElement {
         min-height: 0;
         min-width: 0;
       }
-      .shell.settings-mode {
-        grid-template-columns: 240px minmax(0, 1fr);
+      .mail-workspace {
+        position: relative;
+        display: grid;
+        height: 100%;
+        min-height: 0;
+        min-width: 0;
+        overflow: hidden;
+      }
+      .mail-workspace > * {
+        min-height: 0;
+        min-width: 0;
+      }
+      /* 1. Classic Split Right */
+      .mail-workspace.layout-split-right {
+        grid-template-columns: 360px minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr);
+      }
+      /* 2. Top-Bottom Split */
+      .mail-workspace.layout-split-bottom {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr);
+      }
+      .mail-workspace.layout-split-bottom.has-thread {
+        grid-template-rows: 40% minmax(0, 1fr);
+      }
+      .mail-workspace.layout-split-bottom:not(.has-thread) signet-thread-view {
+        display: none;
+      }
+      .mail-workspace.layout-split-bottom.has-thread signet-thread-list {
+        border-bottom: 1px solid var(--border-strong);
+      }
+      /* 3. Single Pane (Full-Width List / Full-Width Reader) */
+      .mail-workspace.layout-list-only {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr);
+      }
+      .mail-workspace.layout-list-only:not(.has-thread) signet-thread-view {
+        display: none;
+      }
+      .mail-workspace.layout-list-only.has-thread signet-thread-list {
+        display: none;
+      }
+      /* 4. Slide-Over Reading Drawer */
+      .mail-workspace.layout-drawer {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr);
+      }
+      .mail-workspace.layout-drawer signet-thread-view {
+        display: none;
+      }
+      .mail-workspace.layout-drawer.has-thread signet-thread-view {
+        display: flex;
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: min(940px, 74%);
+        z-index: 15;
+        background: var(--bg-surface);
+        --bg-canvas: var(--bg-surface);
+        backdrop-filter: blur(20px);
+        border-left: 1px solid var(--border-strong);
+        box-shadow: -18px 0 56px rgba(0, 0, 0, 0.55);
+      }
+      .drawer-scrim {
+        display: none;
+      }
+      .mail-workspace.layout-drawer.has-thread .drawer-scrim {
+        display: block;
+        position: absolute;
+        inset: 0;
+        z-index: 12;
+        background: rgba(0, 0, 0, 0.35);
       }
       .mobile-backdrop {
         display: none;
       }
       @media (max-width: 1120px) {
         .shell {
-          grid-template-columns: 220px 310px 1fr;
+          grid-template-columns: 220px minmax(0, 1fr);
+        }
+        .mail-workspace.layout-split-right {
+          grid-template-columns: 310px minmax(0, 1fr);
         }
       }
       @media (max-width: 900px) {
-        .shell,
-        .shell.settings-mode {
+        .shell {
           grid-template-columns: 1fr;
         }
         signet-sidebar {
@@ -317,10 +391,27 @@ export class SignetApp extends LitElement {
           background: rgba(0, 0, 0, 0.55);
           z-index: 35;
         }
-        .shell.has-thread signet-thread-list {
+        .mail-workspace.layout-split-right,
+        .mail-workspace.layout-split-bottom,
+        .mail-workspace.layout-split-bottom.has-thread,
+        .mail-workspace.layout-list-only,
+        .mail-workspace.layout-drawer {
+          grid-template-columns: 1fr;
+          grid-template-rows: minmax(0, 1fr);
+        }
+        .mail-workspace.has-thread signet-thread-list {
           display: none;
         }
-        .shell:not(.has-thread) signet-thread-view {
+        .mail-workspace:not(.has-thread) signet-thread-view {
+          display: none;
+        }
+        .mail-workspace.layout-drawer.has-thread signet-thread-view {
+          position: static;
+          width: 100%;
+          border-left: none;
+          box-shadow: none;
+        }
+        .mail-workspace.layout-drawer.has-thread .drawer-scrim {
           display: none;
         }
       }
@@ -586,6 +677,31 @@ export class SignetApp extends LitElement {
     }
   }
 
+  private closeCurrentThread() {
+    this.openThreadSeq++;
+    this.selectedThreadId = '';
+    this.selectedThread = null;
+    this.loadingThread = false;
+    if (this.activeTag) {
+      this.navigateToTag(this.activeTag);
+    } else {
+      this.navigateToMail(this.activeView);
+    }
+  }
+
+  private async handleLayoutChange(e: CustomEvent<{ layout: InboxLayout }>) {
+    const nextSettings: UserSettings = {
+      ...this.userSettings,
+      inboxLayout: e.detail.layout,
+    };
+    this.userSettings = nextSettings;
+    try {
+      this.userSettings = await api.updateUserSettings(nextSettings);
+    } catch {
+      // keep optimistic layout choice
+    }
+  }
+
   private async handleTrustSenderDomain(e: CustomEvent<{ domain: string }>) {
     try {
       this.userSettings = await api.trustImageDomain(e.detail.domain);
@@ -814,6 +930,10 @@ export class SignetApp extends LitElement {
         this.chatDrawerOpen = false;
         return;
       }
+      if (this.activeSection === 'mail' && this.selectedThreadId) {
+        this.closeCurrentThread();
+        return;
+      }
     }
 
     if (this.isTypingEvent(e)) return;
@@ -900,60 +1020,66 @@ export class SignetApp extends LitElement {
   }
 
   private renderMailSplitView() {
-    return html`
-      <signet-thread-list
-        .threads=${this.threads}
-        .allTags=${this.tags}
-        .total=${this.threadsTotal}
-        .selectedThreadId=${this.selectedThreadId}
-        .searchQuery=${this.searchQuery}
-        .activeSender=${this.activeSender}
-        .title=${this.currentListTitle()}
-        .loading=${this.loadingThreads}
-        .loadingMore=${this.loadingMoreThreads}
-        .hasMore=${this.threadsHasMore}
-        .showAiSummaries=${this.userSettings.showAiSummariesInList}
-        ?compact=${this.userSettings.compactListDensity}
-        @toggle-sidebar=${() => (this.sidebarOpenMobile = !this.sidebarOpenMobile)}
-        @refresh=${this.handleRefresh}
-        @load-more=${() => void this.loadThreads(true)}
-        @bulk-action=${this.handleBulkAction}
-        @clear-sender-filter=${() => this.navigateToMail('inbox', true)}
-        @search-change=${(e: CustomEvent<{ q: string }>) => {
-          this.searchQuery = e.detail.q;
-          void this.loadThreads();
-        }}
-        @select-thread=${(e: CustomEvent<{ threadId: string }>) =>
-          this.navigateToThread(e.detail.threadId)}
-      ></signet-thread-list>
+    const layout: InboxLayout = this.userSettings.inboxLayout ?? 'split-right';
+    const isWideList = layout !== 'split-right';
+    const hasThread = Boolean(this.selectedThreadId || this.selectedThread);
 
-      <signet-thread-view
-        .thread=${this.selectedThread}
-        .allTags=${this.tags}
-        .userSettings=${this.userSettings}
-        .loading=${this.loadingThread}
-        .triaging=${this.triagingThread}
-        .drafting=${this.draftingReply}
-        @trust-sender-domain=${this.handleTrustSenderDomain}
-        @snooze-thread=${this.handleSnoozeThread}
-        @close-thread=${() => {
-          if (this.activeTag) {
-            this.navigateToTag(this.activeTag);
-          } else {
-            this.navigateToMail(this.activeView);
-          }
-        }}
-        @thread-state=${this.handleThreadState}
-        @toggle-tag=${this.handleToggleTag}
-        @triage-thread=${this.handleTriageThread}
-        @ai-draft-reply=${this.handleAiDraftReply}
-        @preview-attachment=${(e: CustomEvent<{ messageId: string; attachments: AttachmentItem[]; index: number }>) => {
-          this.attachmentPreview = e.detail;
-        }}
-        @reply=${(e: CustomEvent<{ message: MessageDetail; mode?: 'reply' | 'reply-all' | 'forward' }>) => {
-          this.openComposer({ mode: e.detail.mode ?? 'reply', replyTo: e.detail.message });
-        }}
-      ></signet-thread-view>
+    return html`
+      <div class="mail-workspace layout-${layout} ${hasThread ? 'has-thread' : ''}">
+        <signet-thread-list
+          .threads=${this.threads}
+          .allTags=${this.tags}
+          .total=${this.threadsTotal}
+          .selectedThreadId=${this.selectedThreadId}
+          .searchQuery=${this.searchQuery}
+          .activeSender=${this.activeSender}
+          .title=${this.currentListTitle()}
+          .loading=${this.loadingThreads}
+          .loadingMore=${this.loadingMoreThreads}
+          .hasMore=${this.threadsHasMore}
+          .showAiSummaries=${this.userSettings.showAiSummariesInList}
+          .layout=${layout}
+          ?wide=${isWideList}
+          ?compact=${this.userSettings.compactListDensity}
+          @toggle-sidebar=${() => (this.sidebarOpenMobile = !this.sidebarOpenMobile)}
+          @refresh=${this.handleRefresh}
+          @layout-change=${this.handleLayoutChange}
+          @load-more=${() => void this.loadThreads(true)}
+          @bulk-action=${this.handleBulkAction}
+          @clear-sender-filter=${() => this.navigateToMail('inbox', true)}
+          @search-change=${(e: CustomEvent<{ q: string }>) => {
+            this.searchQuery = e.detail.q;
+            void this.loadThreads();
+          }}
+          @select-thread=${(e: CustomEvent<{ threadId: string }>) =>
+            this.navigateToThread(e.detail.threadId)}
+        ></signet-thread-list>
+
+        <div class="drawer-scrim" @click=${() => this.closeCurrentThread()}></div>
+
+        <signet-thread-view
+          .thread=${this.selectedThread}
+          .allTags=${this.tags}
+          .userSettings=${this.userSettings}
+          .layout=${layout}
+          .loading=${this.loadingThread}
+          .triaging=${this.triagingThread}
+          .drafting=${this.draftingReply}
+          @trust-sender-domain=${this.handleTrustSenderDomain}
+          @snooze-thread=${this.handleSnoozeThread}
+          @close-thread=${() => this.closeCurrentThread()}
+          @thread-state=${this.handleThreadState}
+          @toggle-tag=${this.handleToggleTag}
+          @triage-thread=${this.handleTriageThread}
+          @ai-draft-reply=${this.handleAiDraftReply}
+          @preview-attachment=${(e: CustomEvent<{ messageId: string; attachments: AttachmentItem[]; index: number }>) => {
+            this.attachmentPreview = e.detail;
+          }}
+          @reply=${(e: CustomEvent<{ message: MessageDetail; mode?: 'reply' | 'reply-all' | 'forward' }>) => {
+            this.openComposer({ mode: e.detail.mode ?? 'reply', replyTo: e.detail.message });
+          }}
+        ></signet-thread-view>
+      </div>
     `;
   }
 

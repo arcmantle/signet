@@ -15,5 +15,8 @@ public sealed class UserSettings
     public bool ShowAiSummariesInList { get; set; } = true;
     public bool CompactListDensity { get; set; } = false;
 
+    /// <summary>split-right | split-bottom | list-only | drawer</summary>
+    public string InboxLayout { get; set; } = "split-right";
+
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

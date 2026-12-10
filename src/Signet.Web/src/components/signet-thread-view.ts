@@ -1,7 +1,7 @@
 import { LitElement, css, html } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
-import type { MessageDetail, TagItem, ThreadDetail, UserSettings } from '../api/types';
+import type { InboxLayout, MessageDetail, TagItem, ThreadDetail, UserSettings } from '../api/types';
 import { DEFAULT_USER_SETTINGS } from '../api/types';
 import { formatBytes } from '../api/client';
 import { shadowReset } from '../styles/shared';
@@ -11,6 +11,7 @@ export class SignetThreadView extends LitElement {
   @property({ type: Object }) thread: ThreadDetail | null = null;
   @property({ type: Array }) allTags: TagItem[] = [];
   @property({ type: Object }) userSettings: UserSettings = DEFAULT_USER_SETTINGS;
+  @property({ type: String }) layout: InboxLayout = 'split-right';
   @property({ type: Boolean }) loading = false;
   @property({ type: Boolean }) triaging = false;
   @property({ type: Boolean }) drafting = false;
@@ -138,12 +139,37 @@ export class SignetThreadView extends LitElement {
       color: var(--text-primary);
       border-radius: var(--radius-sm);
       padding: 5px 10px;
+      font-size: 12px;
       cursor: pointer;
+    }
+    .back-btn.always-show {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .back-btn:hover {
+      background: var(--bg-hover);
+      border-color: var(--border-strong);
     }
     @media (max-width: 900px) {
       .back-btn {
         display: inline-flex;
       }
+    }
+    .close-email-btn {
+      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-elevated);
+      color: var(--text-secondary);
+      font-size: 13px;
+      line-height: 1;
+      cursor: pointer;
+    }
+    .close-email-btn:hover {
+      background: var(--bg-hover);
+      border-color: var(--border-strong);
+      color: var(--text-primary);
     }
     h1 {
       margin: 0;
@@ -619,6 +645,7 @@ export class SignetThreadView extends LitElement {
               <span><kbd>r</kbd> reply</span>
               <span><kbd>c</kbd> compose</span>
               <span><kbd>/</kbd> search</span>
+              <span><kbd>Esc</kbd> close</span>
             </div>
           </div>
         </div>
@@ -650,7 +677,12 @@ export class SignetThreadView extends LitElement {
     return html`
       <div class="header">
         <div class="header-top">
-          <button class="back-btn" @click=${() => this.emit('close-thread')}>← Back</button>
+          <button
+            class="back-btn ${this.layout === 'list-only' ? 'always-show' : ''}"
+            @click=${() => this.emit('close-thread')}
+          >
+            ← Back
+          </button>
           <h1>${t.subject}</h1>
           <div class="actions">
             <button
@@ -728,6 +760,14 @@ export class SignetThreadView extends LitElement {
               🏷 Tags
             </button>
             <signet-help-trigger topic="inbox"></signet-help-trigger>
+            <button
+              class="close-email-btn"
+              title="Close conversation (Esc)"
+              aria-label="Close conversation"
+              @click=${() => this.emit('close-thread')}
+            >
+              ✕
+            </button>
             ${this.showSnoozePicker
               ? html`
                   <div class="tag-popover" style="min-width:230px">

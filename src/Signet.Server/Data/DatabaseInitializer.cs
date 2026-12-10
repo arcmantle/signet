@@ -164,7 +164,8 @@ public static class DatabaseInitializer
                 "UpdatedAt" timestamptz NOT NULL DEFAULT now()
             );
 
-            -- Phase 5 additive columns & tables (snooze, digest schedules, API tokens/MCP)
+            -- Phase 5 additive columns & tables (snooze, digest schedules, API tokens/MCP, inbox layouts)
+            ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS "InboxLayout" varchar(24) NOT NULL DEFAULT 'split-right';
             ALTER TABLE threads ADD COLUMN IF NOT EXISTS "SnoozedUntil" timestamptz NULL;
             CREATE INDEX IF NOT EXISTS idx_threads_snoozed ON threads("SnoozedUntil") WHERE "SnoozedUntil" IS NOT NULL;
             CREATE INDEX IF NOT EXISTS idx_messages_from_address ON messages(lower("FromAddress"));

@@ -1,6 +1,6 @@
 import { LitElement, css, html } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
-import type { BulkThreadActionPayload, TagItem, ThreadSummary } from '../api/types';
+import type { BulkThreadActionPayload, InboxLayout, TagItem, ThreadSummary } from '../api/types';
 import { formatRelativeDate } from '../api/client';
 import { shadowReset } from '../styles/shared';
 
@@ -18,6 +18,8 @@ export class SignetThreadList extends LitElement {
   @property({ type: Boolean }) hasMore = false;
   @property({ type: Boolean }) showAiSummaries = true;
   @property({ type: Boolean, reflect: true }) compact = false;
+  @property({ type: Boolean, reflect: true }) wide = false;
+  @property({ type: String }) layout: InboxLayout = 'split-right';
 
   @state() private selectedIds: Set<string> = new Set();
   @state() private showBulkTagMenu = false;
@@ -91,6 +93,41 @@ export class SignetThreadList extends LitElement {
       .refresh-btn:hover {
         color: var(--text-primary);
         background: var(--bg-hover);
+      }
+      .layout-switcher {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        padding: 2px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-subtle);
+        background: var(--bg-surface);
+      }
+      .layout-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 22px;
+        padding: 0;
+        border: none;
+        border-radius: 4px;
+        background: transparent;
+        color: var(--text-muted);
+        cursor: pointer;
+      }
+      .layout-btn:hover {
+        color: var(--text-primary);
+        background: var(--bg-hover);
+      }
+      .layout-btn.active {
+        color: var(--accent-gold, #d4af5a);
+        background: var(--accent-soft);
+      }
+      @media (max-width: 900px) {
+        .layout-switcher {
+          display: none;
+        }
       }
       .search-box {
         width: 100%;
@@ -213,6 +250,63 @@ export class SignetThreadList extends LitElement {
       }
       :host([compact]) .meta-row {
         margin-top: 1px;
+      }
+      :host([wide]) {
+        border-right: none;
+      }
+      @media (min-width: 901px) {
+        :host([wide]) .row {
+          flex-direction: row;
+          align-items: center;
+          gap: 12px;
+          padding: 9px 16px;
+        }
+        :host([wide][compact]) .row {
+          padding: 6px 14px;
+        }
+        :host([wide]) .row-head {
+          width: 220px;
+          flex-shrink: 0;
+        }
+        :host([wide]) .row-head .time.date-col,
+        :host([wide]) .row-head .att-col {
+          display: none;
+        }
+        :host([wide]) .wide-content {
+          flex: 1;
+          min-width: 0;
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          overflow: hidden;
+        }
+        :host([wide]) .subject {
+          flex-shrink: 0;
+          max-width: 48%;
+        }
+        :host([wide]) .snippet {
+          flex: 1;
+          min-width: 0;
+        }
+        :host([wide]) .meta-row {
+          margin-top: 0;
+          flex-shrink: 0;
+          max-width: 260px;
+          flex-wrap: nowrap;
+          overflow: hidden;
+        }
+        :host([wide]) .wide-right {
+          display: inline-flex;
+          align-items: center;
+          gap: 8px;
+          flex-shrink: 0;
+        }
+      }
+      .wide-right {
+        display: none;
+      }
+      .wide-content {
+        display: contents;
       }
       .row.selected {
         background: var(--bg-active);
@@ -454,6 +548,54 @@ export class SignetThreadList extends LitElement {
     return d.toISOString();
   }
 
+  private setLayout(next: InboxLayout) {
+    if (next === this.layout) return;
+    this.dispatchEvent(new CustomEvent<{ layout: InboxLayout }>('layout-change', { detail: { layout: next }, bubbles: true, composed: true }));
+  }
+
+  private renderLayoutSwitcher() {
+    const items: Array<{ id: InboxLayout; title: string; icon: unknown }> = [
+      {
+        id: 'split-right',
+        title: 'Split Right (List + Right Reader)',
+        icon: html`<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><line x1="6.5" y1="2.5" x2="6.5" y2="13.5"/></svg>`,
+      },
+      {
+        id: 'split-bottom',
+        title: 'Split Bottom (Top List + Bottom Reader)',
+        icon: html`<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><line x1="1.5" y1="7.5" x2="14.5" y2="7.5"/></svg>`,
+      },
+      {
+        id: 'list-only',
+        title: 'Single Pane (Full-Width List / Reader)',
+        icon: html`<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><line x1="4" y1="6" x2="12" y2="6"/><line x1="4" y1="9" x2="12" y2="9"/></svg>`,
+      },
+      {
+        id: 'drawer',
+        title: 'Slide-Over Drawer (Full List + Overlay Reader)',
+        icon: html`<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><rect x="7" y="2.5" width="7.5" height="11" rx="1" fill="currentColor" fill-opacity="0.22"/></svg>`,
+      },
+    ];
+
+    return html`
+      <div class="layout-switcher" role="group" aria-label="Inbox layout">
+        ${items.map(
+          (item) => html`
+            <button
+              type="button"
+              class="layout-btn ${this.layout === item.id ? 'active' : ''}"
+              title=${item.title}
+              aria-label=${item.title}
+              @click=${() => this.setLayout(item.id)}
+            >
+              ${item.icon}
+            </button>
+          `
+        )}
+      </div>
+    `;
+  }
+
   private formatParticipants(t: ThreadSummary): string {
     if (!t.participants || t.participants.length === 0) return '(unknown)';
     return t.participants.map((p) => p.name || p.address).slice(0, 3).join(', ');
@@ -473,6 +615,7 @@ export class SignetThreadList extends LitElement {
           </button>
           <h2>${this.title}</h2>
           <span class="count">${this.total.toLocaleString()}</span>
+          ${this.renderLayoutSwitcher()}
           <button
             class="refresh-btn"
             title="Refresh & sync"
@@ -577,11 +720,13 @@ export class SignetThreadList extends LitElement {
                         <span class="sender">${this.formatParticipants(t)}</span>
                         ${t.messageCount > 1 ? html`<span class="msg-count">${t.messageCount}</span>` : null}
                         ${t.isStarred ? html`<span class="star">★</span>` : null}
-                        ${t.hasAttachments ? html`<span class="time">📎</span>` : null}
-                        <span class="time">${formatRelativeDate(t.lastMessageAt)}</span>
+                        ${t.hasAttachments ? html`<span class="time att-col">📎</span>` : null}
+                        <span class="time date-col">${formatRelativeDate(t.lastMessageAt)}</span>
                       </div>
-                      <div class="subject">${t.subject}</div>
-                      <div class="snippet">${(this.showAiSummaries ? t.aiSummary : null) || t.snippet || '(empty message)'}</div>
+                      <div class="wide-content">
+                        <div class="subject">${t.subject}</div>
+                        <div class="snippet">${(this.showAiSummaries ? t.aiSummary : null) || t.snippet || '(empty message)'}</div>
+                      </div>
                       ${t.tags.length > 0 || t.aiCategory || t.aiPriority != null || t.snoozedUntil
                         ? html`
                             <div class="meta-row">
@@ -601,6 +746,10 @@ export class SignetThreadList extends LitElement {
                             </div>
                           `
                         : null}
+                      <div class="wide-right">
+                        ${t.hasAttachments ? html`<span class="time">📎</span>` : null}
+                        <span class="time">${formatRelativeDate(t.lastMessageAt)}</span>
+                      </div>
                     </div>
                   `;
                 })}

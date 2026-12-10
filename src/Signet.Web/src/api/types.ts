@@ -531,6 +531,8 @@ export interface CanvasScriptItem {
   updatedAt: string;
 }
 
+export type InboxLayout = 'split-right' | 'split-bottom' | 'list-only' | 'drawer';
+
 export interface UserSettings {
   remoteImagePolicy: 'block' | 'always' | 'trusted_only';
   trustedImageDomains: string[];
@@ -539,6 +541,7 @@ export interface UserSettings {
   keyboardShortcutsEnabled: boolean;
   showAiSummariesInList: boolean;
   compactListDensity: boolean;
+  inboxLayout?: InboxLayout;
   updatedAt?: string;
 }
 
@@ -550,4 +553,5 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   keyboardShortcutsEnabled: true,
   showAiSummariesInList: true,
   compactListDensity: false,
+  inboxLayout: 'split-right',
 };
