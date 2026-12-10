@@ -131,6 +131,42 @@ public sealed class GmailImapSmtpProvider(ILogger<GmailImapSmtpProvider> logger)
         return new SentEmailResult(mime.MessageId, rawBytes, mime.Date.ToUniversalTime());
     }
 
+    public async Task<(ImapClient Client, IMailFolder Folder)> ConnectAndOpenArchiveReadOnlyAsync(
+        GmailProviderConfig cfg,
+        CancellationToken ct)
+    {
+        var imap = new ImapClient
+        {
+            Timeout = 120_000
+        };
+        try
+        {
+            await imap.ConnectAsync(cfg.ImapHost, cfg.ImapPort, SecureSocketOptions.SslOnConnect, ct);
+            await imap.AuthenticateAsync(cfg.Username, cfg.AppPassword, ct);
+
+            // Enable RFC 4978 COMPRESS=DEFLATE when supported (Gmail supports this; ~65-75% wire reduction on HTML/text mail)
+            if (imap.Capabilities.Contains(ImapCapability.Compress))
+            {
+                try
+                {
+                    await imap.CompressAsync(ct);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogDebug(ex, "IMAP COMPRESS=DEFLATE negotiation skipped for {Username}", cfg.Username);
+                }
+            }
+
+            var folder = await OpenArchiveFolderReadOnlyAsync(imap, ct);
+            return (imap, folder);
+        }
+        catch
+        {
+            imap.Dispose();
+            throw;
+        }
+    }
+
     public async Task<IMailFolder> OpenArchiveFolderReadOnlyAsync(ImapClient imap, CancellationToken ct)
     {
         // Prefer Gmail's [Gmail]/All Mail so a single read-only folder captures Inbox, Sent, and Archived mail
@@ -159,7 +195,8 @@ public sealed class GmailImapSmtpProvider(ILogger<GmailImapSmtpProvider> logger)
 
         var items = MessageSummaryItems.UniqueId
             | MessageSummaryItems.InternalDate
-            | MessageSummaryItems.Flags;
+            | MessageSummaryItems.Flags
+            | MessageSummaryItems.Size;
 
         if (imap.Capabilities.Contains(ImapCapability.GMailExt1))
         {
@@ -171,30 +208,125 @@ public sealed class GmailImapSmtpProvider(ILogger<GmailImapSmtpProvider> logger)
         var summaries = await folder.FetchAsync(uidsToFetch, items, ct);
         var summaryMap = summaries.ToDictionary(s => s.UniqueId);
 
-        foreach (var uid in uidsToFetch)
+        // Partition into byte-budgeted sub-batches (~10 MB or 35 messages max) so huge attachments never spike memory
+        var subBatches = BuildByteBudgetedSubBatches(uidsToFetch, summaryMap, maxMessagesPerFetch: 35, maxBytesPerFetch: 10 * 1024 * 1024);
+
+        foreach (var subBatch in subBatches)
         {
             ct.ThrowIfCancellationRequested();
 
-            // Because folder is opened ReadOnly, GetStreamAsync / GetMessageAsync will never set \Seen on Gmail
-            using var ms = new MemoryStream();
-            var mime = await folder.GetMessageAsync(uid, ct);
-            await mime.WriteToAsync(ms, ct);
+            if (folder is ImapFolder imapFolder)
+            {
+                var rawByUid = new Dictionary<UniqueId, byte[]>(subBatch.Count);
 
-            summaryMap.TryGetValue(uid, out var summary);
-            var labels = summary?.GMailLabels?.ToList() ?? [];
+                // Single pipelined UID FETCH (BODY.PEEK[]) for the entire sub-batch — zero per-message RTT & zero MailKit MIME re-serialization
+                await imapFolder.GetStreamsAsync(
+                    subBatch,
+                    async (_, _, uid, stream, token) =>
+                    {
+                        var estimatedSize = summaryMap.TryGetValue(uid, out var s) && s.Size is long sz && sz > 0 && sz < 64 * 1024 * 1024
+                            ? (int)sz
+                            : 16 * 1024;
+                        using var ms = new MemoryStream(estimatedSize);
+                        await stream.CopyToAsync(ms, 81920, token);
+                        rawByUid[uid] = ms.ToArray();
+                    },
+                    ct);
 
-            fetched.Add(new FetchedImapMessage(
-                Uid: uid.Id,
-                GmailThreadId: summary?.GMailThreadId?.ToString(),
-                GmailMessageId: summary?.GMailMessageId?.ToString(),
-                GmailLabels: labels,
-                WasSeenOnServer: summary?.Flags?.HasFlag(MessageFlags.Seen) == true,
-                WasFlaggedOnServer: summary?.Flags?.HasFlag(MessageFlags.Flagged) == true,
-                InternalDate: summary?.InternalDate?.ToUniversalTime() ?? DateTimeOffset.UtcNow,
-                RawEmlBytes: ms.ToArray()));
+                foreach (var uid in subBatch)
+                {
+                    if (!rawByUid.TryGetValue(uid, out var rawBytes))
+                    {
+                        continue;
+                    }
+
+                    fetched.Add(BuildFetchedMessage(uid, summaryMap, rawBytes));
+                }
+            }
+            else
+            {
+                foreach (var uid in subBatch)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    await using var stream = await folder.GetStreamAsync(uid, ct);
+                    using var ms = new MemoryStream();
+                    await stream.CopyToAsync(ms, 81920, ct);
+                    fetched.Add(BuildFetchedMessage(uid, summaryMap, ms.ToArray()));
+                }
+            }
         }
 
         return (fetched, folder.UidValidity, false);
+    }
+
+    private static FetchedImapMessage BuildFetchedMessage(
+        UniqueId uid,
+        Dictionary<UniqueId, IMessageSummary> summaryMap,
+        byte[] rawBytes)
+    {
+        summaryMap.TryGetValue(uid, out var summary);
+        var labels = summary?.GMailLabels?.ToList() ?? [];
+
+        return new FetchedImapMessage(
+            Uid: uid.Id,
+            GmailThreadId: summary?.GMailThreadId?.ToString(),
+            GmailMessageId: summary?.GMailMessageId?.ToString(),
+            GmailLabels: labels,
+            WasSeenOnServer: summary?.Flags?.HasFlag(MessageFlags.Seen) == true,
+            WasFlaggedOnServer: summary?.Flags?.HasFlag(MessageFlags.Flagged) == true,
+            InternalDate: summary?.InternalDate?.ToUniversalTime() ?? DateTimeOffset.UtcNow,
+            RawEmlBytes: rawBytes);
+    }
+
+    public static List<List<UniqueId>> BuildByteBudgetedSubBatches(
+        IList<UniqueId> uids,
+        IReadOnlyDictionary<UniqueId, IMessageSummary> summaryMap,
+        int maxMessagesPerFetch = 35,
+        long maxBytesPerFetch = 10 * 1024 * 1024)
+    {
+        var result = new List<List<UniqueId>>();
+        var current = new List<UniqueId>();
+        long currentBytes = 0;
+
+        foreach (var uid in uids)
+        {
+            long msgBytes = summaryMap.TryGetValue(uid, out var summary) && summary.Size is long sz
+                ? sz
+                : 64 * 1024;
+
+            if (current.Count > 0 && (current.Count >= maxMessagesPerFetch || currentBytes + msgBytes > maxBytesPerFetch))
+            {
+                result.Add(current);
+                current = new List<UniqueId>();
+                currentBytes = 0;
+            }
+
+            current.Add(uid);
+            currentBytes += msgBytes;
+        }
+
+        if (current.Count > 0)
+        {
+            result.Add(current);
+        }
+
+        return result;
+    }
+
+    public async Task<List<UniqueId>> FindAllBackfillUidsAsync(IMailFolder folder, uint oldestSyncedUid, CancellationToken ct)
+    {
+        if (oldestSyncedUid <= 1)
+        {
+            return [];
+        }
+
+        var range = new UniqueIdRange(UniqueId.MinValue, new UniqueId(oldestSyncedUid - 1));
+        var uids = await folder.SearchAsync(SearchQuery.Uids(range), ct);
+        // Order descending so backfill walks smoothly backward through time (newest historical mail first)
+        return uids
+            .Where(u => u.Id < oldestSyncedUid)
+            .OrderByDescending(u => u.Id)
+            .ToList();
     }
 
     public async Task<List<UniqueId>> FindInitialWindowUidsAsync(IMailFolder folder, int lookbackDays, CancellationToken ct)

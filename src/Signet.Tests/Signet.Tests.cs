@@ -4,6 +4,7 @@ using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Options;
+using MailKit;
 using MimeKit;
 using Signet.Server.AI;
 using Signet.Server.Configuration;
@@ -13,6 +14,7 @@ using Signet.Server.Providers;
 using Signet.Server.Security;
 using Signet.Server.Services;
 using Signet.Server.Storage;
+using Signet.Server.Workers;
 using Xunit;
 
 namespace Signet.Tests;
@@ -356,5 +358,55 @@ public sealed class SignetCoreTests
         Assert.True(SettingsEndpoints.EvaluateSenderTrust(aiTrustedMsg, trustedDomains, repliedAddresses));
         Assert.False(SettingsEndpoints.EvaluateSenderTrust(untrustedPromoMsg, trustedDomains, repliedAddresses));
         Assert.True(SettingsEndpoints.EvaluateSenderTrust(outboundMsg, trustedDomains, repliedAddresses));
+    }
+
+    [Fact]
+    public void ContiguousWatermarkTracker_AdvancesOnlyAcrossGapFreePrefix()
+    {
+        var tracker = new ContiguousWatermarkTracker(initialOldestUid: 1000);
+
+        // Batch 1 and 2 finish before batch 0 — watermark MUST NOT jump past the gap!
+        var r1 = tracker.MarkBatchCompleted(sequenceIndex: 1, batchMinUid: 900);
+        Assert.False(r1.Advanced);
+        Assert.Equal(1000u, tracker.OldestContiguousUid);
+
+        var r2 = tracker.MarkBatchCompleted(sequenceIndex: 2, batchMinUid: 850);
+        Assert.False(r2.Advanced);
+        Assert.Equal(1000u, tracker.OldestContiguousUid);
+
+        // Once batch 0 completes, frontier collapses smoothly across 0, 1, and 2!
+        var r0 = tracker.MarkBatchCompleted(sequenceIndex: 0, batchMinUid: 950);
+        Assert.True(r0.Advanced);
+        Assert.Equal(850u, tracker.OldestContiguousUid);
+        Assert.Equal(3, tracker.CompletedContiguousBatches);
+    }
+
+    [Fact]
+    public void GmailProvider_ByteBudgetedSubBatches_IsolatesLargeMessages()
+    {
+        var uids = new List<UniqueId> { new(1), new(2), new(3), new(4), new(5) };
+        var summaryMap = new Dictionary<UniqueId, IMessageSummary>
+        {
+            [new(1)] = new FakeMessageSummary(new(1), 50_000),
+            [new(2)] = new FakeMessageSummary(new(2), 50_000),
+            [new(3)] = new FakeMessageSummary(new(3), 12_000_000), // > 10 MB large attachment email
+            [new(4)] = new FakeMessageSummary(new(4), 40_000),
+            [new(5)] = new FakeMessageSummary(new(5), 40_000),
+        };
+
+        var batches = GmailImapSmtpProvider.BuildByteBudgetedSubBatches(uids, summaryMap, maxMessagesPerFetch: 35, maxBytesPerFetch: 10_000_000);
+        Assert.Equal(3, batches.Count);
+        Assert.Equal([new(1), new(2)], batches[0]);
+        Assert.Equal([new(3)], batches[1]);
+        Assert.Equal([new(4), new(5)], batches[2]);
+    }
+
+    private sealed class FakeMessageSummary : MessageSummary
+    {
+        public FakeMessageSummary(UniqueId uid, long size) : base(0)
+        {
+            UniqueId = uid;
+            Size = size;
+        }
     }
 }
