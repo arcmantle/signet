@@ -58,9 +58,7 @@ export class SignetSidebar extends LitElement {
       border-radius: 7px;
     }
     .brand span {
-      background: linear-gradient(120deg, var(--text-primary) 35%, var(--accent-gold, #d4af5a) 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
+      color: var(--text-primary);
     }
     .compose-wrap {
       padding: 0 12px 12px;

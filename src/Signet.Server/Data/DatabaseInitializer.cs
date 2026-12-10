@@ -435,47 +435,47 @@ public static class DatabaseInitializer
 
         const string darkTokensJson = """
             {
-              "--bg-canvas": "#0c0a0d",
-              "--bg-surface": "#141015",
-              "--bg-elevated": "#1c161e",
-              "--bg-hover": "#251d27",
-              "--bg-active": "#2e2028",
-              "--border-subtle": "rgba(212, 175, 90, 0.11)",
-              "--border-strong": "rgba(212, 175, 90, 0.24)",
-              "--text-primary": "#f5f1ec",
-              "--text-secondary": "#a89ea6",
-              "--text-muted": "#766a73",
+              "--bg-canvas": "#0b0e14",
+              "--bg-surface": "#121721",
+              "--bg-elevated": "#181f2c",
+              "--bg-hover": "#1f2939",
+              "--bg-active": "#242f42",
+              "--border-subtle": "rgba(255, 255, 255, 0.08)",
+              "--border-strong": "rgba(255, 255, 255, 0.16)",
+              "--text-primary": "#f1f5f9",
+              "--text-secondary": "#94a3b8",
+              "--text-muted": "#64748b",
               "--accent": "#9b1c2e",
-              "--accent-soft": "rgba(155, 28, 46, 0.22)",
+              "--accent-soft": "rgba(155, 28, 46, 0.20)",
               "--accent-hover": "#b82338",
               "--accent-gold": "#d4af5a",
               "--accent-gold-soft": "rgba(212, 175, 90, 0.16)",
               "--success": "#10b981",
-              "--warning": "#d4af5a",
-              "--danger": "#dc2626"
+              "--warning": "#f59e0b",
+              "--danger": "#ef4444"
             }
             """;
 
         const string lightTokensJson = """
             {
-              "--bg-canvas": "#f7f4ee",
-              "--bg-surface": "#fffdf9",
-              "--bg-elevated": "#f1ece2",
-              "--bg-hover": "#e9e2d5",
-              "--bg-active": "#e2d7c7",
-              "--border-subtle": "rgba(127, 21, 38, 0.10)",
-              "--border-strong": "rgba(166, 124, 46, 0.28)",
-              "--text-primary": "#1c1417",
-              "--text-secondary": "#5c4d52",
-              "--text-muted": "#827378",
-              "--accent": "#7f1526",
-              "--accent-soft": "rgba(127, 21, 38, 0.12)",
-              "--accent-hover": "#9e1c31",
+              "--bg-canvas": "#f6f5f2",
+              "--bg-surface": "#ffffff",
+              "--bg-elevated": "#f1efe9",
+              "--bg-hover": "#eae7df",
+              "--bg-active": "#e2ded4",
+              "--border-subtle": "rgba(15, 23, 42, 0.09)",
+              "--border-strong": "rgba(15, 23, 42, 0.18)",
+              "--text-primary": "#111827",
+              "--text-secondary": "#475569",
+              "--text-muted": "#64748b",
+              "--accent": "#881527",
+              "--accent-soft": "rgba(136, 21, 39, 0.12)",
+              "--accent-hover": "#a61d32",
               "--accent-gold": "#a67c2e",
-              "--accent-gold-soft": "rgba(166, 124, 46, 0.15)",
+              "--accent-gold-soft": "rgba(166, 124, 46, 0.14)",
               "--success": "#059669",
-              "--warning": "#b47b24",
-              "--danger": "#b91c1c"
+              "--warning": "#d97706",
+              "--danger": "#dc2626"
             }
             """;
 
@@ -484,7 +484,7 @@ public static class DatabaseInitializer
             db.Themes.AddRange(
                 new ThemeDefinition
                 {
-                    Name = "Signet Burgundy Dark",
+                    Name = "Obsidian Dark",
                     Slug = "dark",
                     BaseMode = "dark",
                     IsSystem = true,
@@ -498,7 +498,7 @@ public static class DatabaseInitializer
                 },
                 new ThemeDefinition
                 {
-                    Name = "Archival Parchment Light",
+                    Name = "Archival Light",
                     Slug = "light",
                     BaseMode = "light",
                     IsSystem = true,
@@ -515,21 +515,25 @@ public static class DatabaseInitializer
         }
         else
         {
-            // Upgrade unmodified built-in themes from legacy rose-pink (#e11d48 / #be123c) to Blood Burgundy & Gold
+            // Keep clean Obsidian Dark / Archival Light surfaces while applying the blood-burgundy + gold accent
             var systemThemes = await db.Themes.Where(t => t.IsSystem).ToListAsync(ct);
             var changed = false;
             foreach (var t in systemThemes)
             {
-                if (t.Slug == "dark" && t.TokensJson.Contains("#e11d48", StringComparison.OrdinalIgnoreCase))
+                if (t.Slug == "dark" &&
+                    (t.TokensJson.Contains("#e11d48", StringComparison.OrdinalIgnoreCase) ||
+                     t.TokensJson.Contains("#0c0a0d", StringComparison.OrdinalIgnoreCase)))
                 {
-                    t.Name = "Signet Burgundy Dark";
+                    t.Name = "Obsidian Dark";
                     t.TokensJson = darkTokensJson;
                     t.UpdatedAt = DateTimeOffset.UtcNow;
                     changed = true;
                 }
-                else if (t.Slug == "light" && t.TokensJson.Contains("#be123c", StringComparison.OrdinalIgnoreCase))
+                else if (t.Slug == "light" &&
+                    (t.TokensJson.Contains("#be123c", StringComparison.OrdinalIgnoreCase) ||
+                     t.TokensJson.Contains("#f7f4ee", StringComparison.OrdinalIgnoreCase)))
                 {
-                    t.Name = "Archival Parchment Light";
+                    t.Name = "Archival Light";
                     t.TokensJson = lightTokensJson;
                     t.UpdatedAt = DateTimeOffset.UtcNow;
                     changed = true;

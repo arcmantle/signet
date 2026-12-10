@@ -30,7 +30,7 @@ export const DESIGN_TOKENS: DesignTokenMeta[] = [
   { key: '--border-strong', label: 'Strong Border', group: 'Borders', isColor: false },
 ];
 
-const CACHE_KEY = 'signet.activeTheme.v2';
+const CACHE_KEY = 'signet.activeTheme.v3';
 
 let currentTheme: ThemeItem | null = null;
 
