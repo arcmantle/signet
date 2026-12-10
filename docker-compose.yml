@@ -1,0 +1,41 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: signet-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-signet}
+      POSTGRES_USER: ${POSTGRES_USER:-signet}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-signet_dev_password}
+    volumes:
+      - signet_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-signet} -d ${POSTGRES_DB:-signet}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  signet:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: signet-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "0.0.0.0:${SIGNET_PORT:-8080}:8080"
+    environment:
+      ASPNETCORE_URLS: http://0.0.0.0:8080
+      ConnectionStrings__Default: Host=postgres;Port=5432;Database=${POSTGRES_DB:-signet};Username=${POSTGRES_USER:-signet};Password=${POSTGRES_PASSWORD:-signet_dev_password}
+      Signet__DataDir: /data
+      Signet__Passphrase: ${SIGNET_PASSPHRASE:-signet-dev-passphrase}
+      Signet__TrustTailscale: ${SIGNET_TRUST_TAILSCALE:-false}
+      Signet__InitialSyncDays: ${SIGNET_INITIAL_SYNC_DAYS:-90}
+    volumes:
+      - signet_data:/data
+
+volumes:
+  signet_pgdata:
+  signet_data:

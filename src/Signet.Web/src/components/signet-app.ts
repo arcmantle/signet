@@ -1,0 +1,954 @@
+import { LitElement, css, html } from 'lit';
+import { customElement, state } from 'lit/decorators.js';
+import { api } from '../api/client';
+import type {
+  AccountItem,
+  AiDraftReplyResult,
+  ArchiveStats,
+  AttachmentItem,
+  MessageDetail,
+  SavedViewItem,
+  TagItem,
+  ThemeItem,
+  ThreadDetail,
+  ThreadSummary,
+  UserSettings,
+} from '../api/types';
+import { DEFAULT_USER_SETTINGS } from '../api/types';
+import { SignetRouter, type ActiveRoute, type RouteMatch } from '../router/signet-router';
+import { applyTheme } from '../theme/theme-engine';
+import { shadowReset } from '../styles/shared';
+import type { SignetThreadList } from './signet-thread-list';
+
+@customElement('signet-app')
+export class SignetApp extends LitElement {
+  @state() private authChecked = false;
+  @state() private authenticated = false;
+  @state() private activeSection: 'mail' | 'rules' | 'ai' | 'insights' | 'themes' | 'accounts' | 'settings' = 'mail';
+  @state() private sidebarOpenMobile = false;
+  @state() private triagingThread = false;
+  @state() private draftingReply = false;
+  @state() private activeTheme: ThemeItem | null = null;
+  @state() private previewCanvasSource: string | null = null;
+  @state() private userSettings: UserSettings = DEFAULT_USER_SETTINGS;
+
+  @state() private views: SavedViewItem[] = [];
+  @state() private tags: TagItem[] = [];
+  @state() private accounts: AccountItem[] = [];
+  @state() private stats: ArchiveStats | null = null;
+
+  @state() private activeView = 'inbox';
+  @state() private activeTag = '';
+  @state() private activeAccountId = '';
+  @state() private searchQuery = '';
+
+  @state() private threads: ThreadSummary[] = [];
+  @state() private threadsTotal = 0;
+  @state() private loadingThreads = false;
+
+  @state() private selectedThreadId = '';
+  @state() private selectedThread: ThreadDetail | null = null;
+  @state() private loadingThread = false;
+
+  @state() private composerOpen = false;
+  @state() private replyTarget: MessageDetail | null = null;
+  @state() private aiDraftReply: AiDraftReplyResult | null = null;
+  @state() private chatDrawerOpen = false;
+  @state() private helpDrawerOpen = false;
+  @state() private helpTopicId = '';
+  @state() private attachmentPreview: { messageId: string; attachments: AttachmentItem[]; index: number } | null = null;
+
+  private unsubscribeSse: (() => void) | null = null;
+  private workspaceLoaded = false;
+
+  private readonly router = new SignetRouter(
+    this,
+    [
+      {
+        name: 'settings',
+        pattern: '/settings',
+        title: 'Settings · Signet',
+        render: () => html`
+          <signet-user-settings
+            .settings=${this.userSettings}
+            @settings-updated=${(e: CustomEvent<UserSettings>) => {
+              this.userSettings = e.detail;
+            }}
+            @navigate=${(e: CustomEvent<{ path: string }>) => this.router.goto(e.detail.path)}
+            @back-to-mail=${() => this.navigateToMail()}
+          ></signet-user-settings>
+        `,
+      },
+      {
+        name: 'accounts',
+        pattern: '/accounts',
+        title: 'Accounts · Signet',
+        render: () => html`
+          <signet-settings
+            .accounts=${this.accounts}
+            .stats=${this.stats}
+            @back-to-mail=${() => this.navigateToMail()}
+            @accounts-changed=${async () => {
+              await this.loadMeta();
+              await this.loadThreads();
+            }}
+          ></signet-settings>
+        `,
+      },
+      {
+        name: 'ai',
+        pattern: '/ai',
+        title: 'AI & Models · Signet',
+        render: () => html`
+          <signet-ai-settings
+            @back-to-mail=${() => this.navigateToMail()}
+            @data-changed=${async () => {
+              await this.loadMeta();
+              await this.loadThreads();
+            }}
+          ></signet-ai-settings>
+        `,
+      },
+      {
+        name: 'rules',
+        pattern: '/rules',
+        title: 'Rules Studio · Signet',
+        render: () => html`
+          <signet-rules-studio
+            @back-to-mail=${() => this.navigateToMail()}
+            @data-changed=${async () => {
+              await this.loadMeta();
+              await this.loadThreads();
+            }}
+          ></signet-rules-studio>
+        `,
+      },
+      {
+        name: 'themes',
+        pattern: '/themes/:tab?',
+        title: 'Themes & Canvas · Signet',
+        render: (match: RouteMatch) => {
+          const rawTab = match.params.tab;
+          const tab = rawTab === 'backgrounds' || rawTab === 'canvas' ? rawTab : 'themes';
+          return html`
+            <signet-themes-studio
+              .tab=${tab}
+              @tab-change=${(e: CustomEvent<{ tab: 'themes' | 'backgrounds' | 'canvas' }>) =>
+                this.router.goto(`/themes/${e.detail.tab}`)}
+              @preview-canvas-script=${(e: CustomEvent<{ source: string | null }>) =>
+                this.handlePreviewCanvasScript(e.detail.source)}
+              @back-to-mail=${() => {
+                this.handlePreviewCanvasScript(null);
+                this.navigateToMail();
+              }}
+            ></signet-themes-studio>
+          `;
+        },
+      },
+      {
+        name: 'insights',
+        pattern: '/insights/:tab?',
+        title: 'Insights & Digests · Signet',
+        render: (match: RouteMatch) => {
+          const tab = match.params.tab === 'digests' ? 'digests' : 'records';
+          return html`
+            <signet-insights
+              .tab=${tab}
+              @tab-change=${(e: CustomEvent<{ tab: 'records' | 'digests' }>) =>
+                this.router.goto(`/insights/${e.detail.tab}`)}
+              @back-to-mail=${() => this.navigateToMail()}
+              @open-thread=${(e: CustomEvent<{ threadId: string }>) =>
+                this.navigateToThread(e.detail.threadId)}
+            ></signet-insights>
+          `;
+        },
+      },
+      {
+        name: 'tag-thread',
+        pattern: '/tag/:tag/thread/:threadId',
+        title: (m: RouteMatch) => `#${m.params.tag ?? 'Tag'} · Signet`,
+        render: () => this.renderMailSplitView(),
+      },
+      {
+        name: 'tag',
+        pattern: '/tag/:tag',
+        title: (m: RouteMatch) => `#${m.params.tag ?? 'Tag'} · Signet`,
+        render: () => this.renderMailSplitView(),
+      },
+      {
+        name: 'mail-thread',
+        pattern: '/mail/:view/thread/:threadId',
+        title: (m: RouteMatch) => `${capitalize(m.params.view ?? 'Inbox')} · Signet`,
+        render: () => this.renderMailSplitView(),
+      },
+      {
+        name: 'mail',
+        pattern: '/mail/:view',
+        title: (m: RouteMatch) => `${capitalize(m.params.view ?? 'Inbox')} · Signet`,
+        render: () => this.renderMailSplitView(),
+      },
+      {
+        name: 'root',
+        pattern: '/',
+        title: 'Inbox · Signet',
+        onEnter: () => queueMicrotask(() => this.router.replace('/mail/inbox')),
+        render: () => this.renderMailSplitView(),
+      },
+      {
+        name: 'fallback',
+        pattern: '/*',
+        title: 'Inbox · Signet',
+        onEnter: () => queueMicrotask(() => this.router.replace('/mail/inbox')),
+        render: () => this.renderMailSplitView(),
+      },
+    ],
+    {
+      onRouteChange: (active) => this.syncStateFromRoute(active),
+    }
+  );
+
+  static styles = [
+    shadowReset,
+    css`
+      :host {
+        display: block;
+        height: 100dvh;
+        overflow: hidden;
+      }
+      .loading-screen {
+        height: 100dvh;
+        display: grid;
+        place-items: center;
+        color: var(--text-muted);
+      }
+      .shell {
+        position: relative;
+        z-index: 1;
+        display: grid;
+        grid-template-columns: 240px 360px minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr);
+        height: 100dvh;
+        overflow: hidden;
+      }
+      .shell > * {
+        min-height: 0;
+        min-width: 0;
+      }
+      .shell.settings-mode {
+        grid-template-columns: 240px minmax(0, 1fr);
+      }
+      .mobile-backdrop {
+        display: none;
+      }
+      @media (max-width: 1120px) {
+        .shell {
+          grid-template-columns: 220px 310px 1fr;
+        }
+      }
+      @media (max-width: 900px) {
+        .shell,
+        .shell.settings-mode {
+          grid-template-columns: 1fr;
+        }
+        signet-sidebar {
+          position: fixed;
+          inset: 0 auto 0 0;
+          width: 260px;
+          z-index: 40;
+          transform: translateX(-100%);
+          transition: transform 0.2s ease;
+        }
+        .shell.sidebar-open signet-sidebar {
+          transform: translateX(0);
+        }
+        .shell.sidebar-open .mobile-backdrop {
+          display: block;
+          position: fixed;
+          inset: 0;
+          background: rgba(0, 0, 0, 0.55);
+          z-index: 35;
+        }
+        .shell.has-thread signet-thread-list {
+          display: none;
+        }
+        .shell:not(.has-thread) signet-thread-view {
+          display: none;
+        }
+      }
+    `,
+  ];
+
+  connectedCallback() {
+    super.connectedCallback();
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('signet:open-help', this.handleOpenHelp as EventListener);
+    window.addEventListener('signet:theme-changed', this.handleThemeChanged as EventListener);
+    void this.bootstrap();
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('signet:open-help', this.handleOpenHelp as EventListener);
+    window.removeEventListener('signet:theme-changed', this.handleThemeChanged as EventListener);
+    this.unsubscribeSse?.();
+  }
+
+  private handleThemeChanged = (e: CustomEvent<ThemeItem>) => {
+    this.activeTheme = e.detail;
+  };
+
+  private savedThemeBeforePreview: ThemeItem | null = null;
+
+  private handlePreviewCanvasScript(source: string | null) {
+    this.previewCanvasSource = source;
+    if (source !== null) {
+      if (!this.savedThemeBeforePreview && this.activeTheme) {
+        this.savedThemeBeforePreview = this.activeTheme;
+      }
+      const base = this.savedThemeBeforePreview ?? this.activeTheme;
+      if (base) {
+        applyTheme(
+          {
+            ...base,
+            backgroundMode: 'canvas',
+            canvasScriptSource: source,
+            backgroundOpacity: Math.max(0.8, base.backgroundOpacity || 0.85),
+            surfaceOpacity: Math.min(0.78, base.surfaceOpacity || 0.78),
+          },
+          { persistCache: false }
+        );
+      }
+    } else if (this.savedThemeBeforePreview) {
+      const restore = this.savedThemeBeforePreview;
+      this.savedThemeBeforePreview = null;
+      applyTheme(restore, { persistCache: false });
+    }
+  }
+
+  private async handleToggleThemeMode() {
+    try {
+      const themes = await api.getThemes();
+      const targetSlug = this.activeTheme?.baseMode === 'light' ? 'dark' : 'light';
+      const target =
+        themes.find((t) => t.slug === targetSlug) ??
+        themes.find((t) => t.baseMode === targetSlug);
+      if (target) {
+        const activated = await api.activateTheme(target.id);
+        applyTheme(activated);
+      }
+    } catch {
+      // ignore toggle failure
+    }
+  }
+
+  private handleOpenHelp = (e: CustomEvent<{ topicId?: string }>) => {
+    this.helpTopicId = e.detail?.topicId ?? '';
+    this.helpDrawerOpen = true;
+  };
+
+  private buildAccountQuery(): string {
+    return this.activeAccountId ? `?account=${encodeURIComponent(this.activeAccountId)}` : '';
+  }
+
+  private navigateToMail(view?: string) {
+    const targetView = view ?? (this.activeView || 'inbox');
+    this.router.goto(`/mail/${encodeURIComponent(targetView)}${this.buildAccountQuery()}`);
+  }
+
+  private navigateToTag(tag: string) {
+    this.router.goto(`/tag/${encodeURIComponent(tag)}${this.buildAccountQuery()}`);
+  }
+
+  private navigateToThread(threadId: string) {
+    const base = this.activeTag
+      ? `/tag/${encodeURIComponent(this.activeTag)}`
+      : `/mail/${encodeURIComponent(this.activeView || 'inbox')}`;
+    this.router.goto(`${base}/thread/${encodeURIComponent(threadId)}${this.buildAccountQuery()}`);
+  }
+
+  private syncStateFromRoute(active: ActiveRoute) {
+    const { route, match } = active;
+    const prevView = this.activeView;
+    const prevTag = this.activeTag;
+    const prevAccount = this.activeAccountId;
+    const prevThread = this.selectedThreadId;
+
+    this.sidebarOpenMobile = false;
+
+    const queryAccount = match.query.get('account') ?? '';
+    if (route.name === 'mail' || route.name === 'mail-thread' || route.name === 'tag' || route.name === 'tag-thread') {
+      this.activeAccountId = queryAccount;
+    }
+
+    switch (route.name) {
+      case 'accounts':
+        this.activeSection = 'accounts';
+        return;
+      case 'settings':
+        this.activeSection = 'settings';
+        return;
+      case 'ai':
+        this.activeSection = 'ai';
+        return;
+      case 'rules':
+        this.activeSection = 'rules';
+        return;
+      case 'insights':
+        this.activeSection = 'insights';
+        return;
+      case 'themes':
+        this.activeSection = 'themes';
+        return;
+      case 'tag':
+      case 'tag-thread':
+        this.activeSection = 'mail';
+        this.activeTag = match.params.tag ?? '';
+        this.selectedThreadId = match.params.threadId ?? '';
+        break;
+      case 'mail':
+      case 'mail-thread':
+        this.activeSection = 'mail';
+        this.activeView = match.params.view ?? 'inbox';
+        this.activeTag = '';
+        this.selectedThreadId = match.params.threadId ?? '';
+        break;
+      default:
+        this.activeSection = 'mail';
+        return;
+    }
+
+    if (!this.authenticated || !this.workspaceLoaded) return;
+
+    const listChanged =
+      prevView !== this.activeView ||
+      prevTag !== this.activeTag ||
+      prevAccount !== this.activeAccountId;
+
+    if (listChanged) {
+      void this.loadThreads();
+    }
+
+    if (this.selectedThreadId) {
+      if (this.selectedThreadId !== prevThread || this.selectedThread?.id !== this.selectedThreadId) {
+        void this.openThread(this.selectedThreadId, true);
+      }
+    } else {
+      this.selectedThread = null;
+    }
+  }
+
+  private async bootstrap() {
+    try {
+      const [status, activeTheme] = await Promise.all([
+        api.authStatus(),
+        api.getActiveTheme().catch(() => null),
+      ]);
+      if (activeTheme) {
+        applyTheme(activeTheme);
+        this.activeTheme = activeTheme;
+      }
+      this.authenticated = status.authenticated;
+    } catch {
+      this.authenticated = false;
+    } finally {
+      this.authChecked = true;
+    }
+
+    if (this.authenticated) {
+      await this.loadWorkspace();
+    }
+  }
+
+  private async loadWorkspace() {
+    this.workspaceLoaded = true;
+    await Promise.all([this.loadMeta(), this.loadThreads(), this.loadUserSettings()]);
+    if (this.selectedThreadId) {
+      await this.openThread(this.selectedThreadId, true);
+    }
+
+    this.unsubscribeSse?.();
+    this.unsubscribeSse = api.subscribeEvents((evt) => {
+      if (
+        evt.type === 'message.ingested' ||
+        evt.type === 'message.sent' ||
+        evt.type === 'message.triaged' ||
+        evt.type === 'rule.applied'
+      ) {
+        void this.loadMeta();
+        void this.loadThreads();
+        if (this.selectedThreadId && evt.payload.threadId === this.selectedThreadId) {
+          void this.openThread(this.selectedThreadId, false);
+        }
+      } else if (evt.type === 'account.sync') {
+        void this.loadMeta();
+      }
+    });
+  }
+
+  private async loadUserSettings() {
+    try {
+      this.userSettings = await api.getUserSettings();
+    } catch {
+      this.userSettings = DEFAULT_USER_SETTINGS;
+    }
+  }
+
+  private async handleTrustSenderDomain(e: CustomEvent<{ domain: string }>) {
+    try {
+      this.userSettings = await api.trustImageDomain(e.detail.domain);
+      if (this.selectedThreadId) {
+        await this.openThread(this.selectedThreadId, false);
+      }
+    } catch {
+      // ignore failure; user already saw images in current session
+    }
+  }
+
+  private async loadMeta() {
+    const [views, tags, accounts, stats] = await Promise.all([
+      api.getViews(),
+      api.getTags(),
+      api.getAccounts(),
+      api.getStats(),
+    ]);
+    this.views = views;
+    this.tags = tags;
+    this.accounts = accounts;
+    this.stats = stats;
+  }
+
+  private async loadThreads() {
+    this.loadingThreads = true;
+    try {
+      const res = await api.getThreads({
+        view: this.activeTag ? 'all' : this.activeView,
+        tag: this.activeTag || undefined,
+        accountId: this.activeAccountId || undefined,
+        q: this.searchQuery || undefined,
+        limit: 75,
+      });
+      this.threads = res.items;
+      this.threadsTotal = res.total;
+    } finally {
+      this.loadingThreads = false;
+    }
+  }
+
+  private async openThread(threadId: string, markRead = true) {
+    this.selectedThreadId = threadId;
+    this.loadingThread = true;
+    try {
+      const detail = await api.getThread(threadId);
+      this.selectedThread = detail;
+
+      if (markRead && this.userSettings.markReadOnOpen && detail.unreadCount > 0) {
+        await api.updateThreadState(threadId, { isRead: true });
+        this.selectedThread = { ...detail, unreadCount: 0 };
+        void this.loadThreads();
+        void this.loadMeta();
+      }
+    } catch {
+      this.selectedThread = null;
+    } finally {
+      this.loadingThread = false;
+    }
+  }
+
+  private async handleThreadState(
+    e: CustomEvent<{ threadId: string; isRead?: boolean; isArchived?: boolean; isStarred?: boolean; isTrashed?: boolean }>
+  ) {
+    const { threadId, ...state } = e.detail;
+    await api.updateThreadState(threadId, state);
+    await Promise.all([this.loadThreads(), this.loadMeta()]);
+    if (this.selectedThreadId === threadId) {
+      if (state.isArchived || state.isTrashed) {
+        this.selectedThread = null;
+        if (this.activeTag) {
+          this.navigateToTag(this.activeTag);
+        } else {
+          this.navigateToMail(this.activeView);
+        }
+      } else {
+        await this.openThread(threadId, false);
+      }
+    }
+  }
+
+  private async handleToggleTag(e: CustomEvent<{ threadId: string; tagId: string; active: boolean }>) {
+    const { threadId, tagId, active } = e.detail;
+    if (active) {
+      await api.removeThreadTag(threadId, tagId);
+    } else {
+      await api.addThreadTag(threadId, tagId);
+    }
+    await Promise.all([this.loadThreads(), this.loadMeta(), this.openThread(threadId, false)]);
+  }
+
+  private async handleTriageThread(e: CustomEvent<{ threadId: string }>) {
+    const { threadId } = e.detail;
+    this.triagingThread = true;
+    try {
+      await api.triageThread(threadId);
+      await Promise.all([this.loadThreads(), this.loadMeta(), this.openThread(threadId, false)]);
+    } finally {
+      this.triagingThread = false;
+    }
+  }
+
+  private async handleAiDraftReply(e: CustomEvent<{ message: MessageDetail }>) {
+    const msg = e.detail.message;
+    const guidance = window.prompt('Optional guidance for AI draft (leave blank for a polite default reply):') ?? undefined;
+    this.draftingReply = true;
+    try {
+      const draft = await api.draftAiReply(msg.id, guidance);
+      this.replyTarget = msg;
+      this.aiDraftReply = draft;
+      this.composerOpen = true;
+    } catch (err) {
+      window.alert((err as Error).message);
+    } finally {
+      this.draftingReply = false;
+    }
+  }
+
+  private isTypingEvent(e: KeyboardEvent): boolean {
+    for (const node of e.composedPath()) {
+      if (!(node instanceof HTMLElement)) continue;
+      const tag = node.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        tag === 'SIGNET-SELECT' ||
+        node.isContentEditable ||
+        node.classList.contains('monaco-editor')
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private handleKeyDown = (e: KeyboardEvent) => {
+    if (!this.authenticated || e.isComposing) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    if (e.key === 'Escape') {
+      if (this.attachmentPreview) {
+        this.attachmentPreview = null;
+        return;
+      }
+      if (this.helpDrawerOpen) {
+        this.helpDrawerOpen = false;
+        return;
+      }
+      if (this.composerOpen) {
+        this.composerOpen = false;
+        this.replyTarget = null;
+        this.aiDraftReply = null;
+        return;
+      }
+      if (this.chatDrawerOpen) {
+        this.chatDrawerOpen = false;
+        return;
+      }
+    }
+
+    if (this.isTypingEvent(e)) return;
+    if (!this.userSettings.keyboardShortcutsEnabled) return;
+
+    if (e.key === '?') {
+      e.preventDefault();
+      this.helpTopicId = '';
+      this.helpDrawerOpen = !this.helpDrawerOpen;
+      return;
+    }
+
+    if (
+      this.attachmentPreview ||
+      this.helpDrawerOpen ||
+      this.composerOpen ||
+      this.chatDrawerOpen ||
+      this.activeSection !== 'mail'
+    )
+      return;
+
+    if (e.key === '/') {
+      e.preventDefault();
+      const list = this.renderRoot.querySelector<SignetThreadList>('signet-thread-list');
+      list?.focusSearch();
+    } else if (e.key === 'a') {
+      e.preventDefault();
+      this.chatDrawerOpen = !this.chatDrawerOpen;
+    } else if (e.key === 'c') {
+      e.preventDefault();
+      this.replyTarget = null;
+      this.aiDraftReply = null;
+      this.composerOpen = true;
+    } else if (e.key === 'j' || e.key === 'k') {
+      if (this.threads.length === 0) return;
+      const idx = this.threads.findIndex((t) => t.id === this.selectedThreadId);
+      const nextIdx =
+        e.key === 'j'
+          ? Math.min(this.threads.length - 1, idx + 1)
+          : Math.max(0, idx <= 0 ? 0 : idx - 1);
+      this.navigateToThread(this.threads[nextIdx].id);
+    } else if (e.key === 'e' && this.selectedThread) {
+      e.preventDefault();
+      void this.handleThreadState(
+        new CustomEvent('thread-state', {
+          detail: { threadId: this.selectedThread.id, isArchived: !this.selectedThread.isArchived },
+        })
+      );
+    } else if (e.key === 's' && this.selectedThread) {
+      e.preventDefault();
+      void this.handleThreadState(
+        new CustomEvent('thread-state', {
+          detail: { threadId: this.selectedThread.id, isStarred: !this.selectedThread.isStarred },
+        })
+      );
+    } else if (e.key === 'r' && this.selectedThread && this.selectedThread.messages.length > 0) {
+      e.preventDefault();
+      this.replyTarget = this.selectedThread.messages[this.selectedThread.messages.length - 1];
+      this.aiDraftReply = null;
+      this.composerOpen = true;
+    }
+  };
+
+  private currentListTitle(): string {
+    if (this.activeTag) {
+      const t = this.tags.find((x) => x.slug === this.activeTag);
+      return t ? `# ${t.name}` : this.activeTag;
+    }
+    const v = this.views.find((x) => x.slug === this.activeView);
+    return v ? v.name : this.activeView;
+  }
+
+  private async handleRefresh() {
+    for (const acc of this.accounts) {
+      void api.triggerSync(acc.id);
+    }
+    await Promise.all([this.loadMeta(), this.loadThreads()]);
+  }
+
+  private async handleLogout() {
+    await api.logout();
+    this.unsubscribeSse?.();
+    this.authenticated = false;
+    this.workspaceLoaded = false;
+  }
+
+  private renderMailSplitView() {
+    return html`
+      <signet-thread-list
+        .threads=${this.threads}
+        .total=${this.threadsTotal}
+        .selectedThreadId=${this.selectedThreadId}
+        .searchQuery=${this.searchQuery}
+        .title=${this.currentListTitle()}
+        .loading=${this.loadingThreads}
+        .showAiSummaries=${this.userSettings.showAiSummariesInList}
+        ?compact=${this.userSettings.compactListDensity}
+        @toggle-sidebar=${() => (this.sidebarOpenMobile = !this.sidebarOpenMobile)}
+        @refresh=${this.handleRefresh}
+        @search-change=${(e: CustomEvent<{ q: string }>) => {
+          this.searchQuery = e.detail.q;
+          void this.loadThreads();
+        }}
+        @select-thread=${(e: CustomEvent<{ threadId: string }>) =>
+          this.navigateToThread(e.detail.threadId)}
+      ></signet-thread-list>
+
+      <signet-thread-view
+        .thread=${this.selectedThread}
+        .allTags=${this.tags}
+        .userSettings=${this.userSettings}
+        .loading=${this.loadingThread}
+        .triaging=${this.triagingThread}
+        .drafting=${this.draftingReply}
+        @trust-sender-domain=${this.handleTrustSenderDomain}
+        @close-thread=${() => {
+          if (this.activeTag) {
+            this.navigateToTag(this.activeTag);
+          } else {
+            this.navigateToMail(this.activeView);
+          }
+        }}
+        @thread-state=${this.handleThreadState}
+        @toggle-tag=${this.handleToggleTag}
+        @triage-thread=${this.handleTriageThread}
+        @ai-draft-reply=${this.handleAiDraftReply}
+        @preview-attachment=${(e: CustomEvent<{ messageId: string; attachments: AttachmentItem[]; index: number }>) => {
+          this.attachmentPreview = e.detail;
+        }}
+        @reply=${(e: CustomEvent<{ message: MessageDetail }>) => {
+          this.replyTarget = e.detail.message;
+          this.aiDraftReply = null;
+          this.composerOpen = true;
+        }}
+      ></signet-thread-view>
+    `;
+  }
+
+  render() {
+    if (!this.authChecked) {
+      return html`<div class="loading-screen">Loading Signet…</div>`;
+    }
+
+    if (!this.authenticated) {
+      return html`
+        <signet-canvas-backdrop
+          .theme=${this.activeTheme}
+          .previewScriptSource=${this.previewCanvasSource}
+        ></signet-canvas-backdrop>
+        <signet-login
+          style="position:relative;z-index:1"
+          @authenticated=${async () => {
+            this.authenticated = true;
+            await this.loadWorkspace();
+          }}
+        ></signet-login>
+      `;
+    }
+
+    const shellClasses = [
+      'shell',
+      this.activeSection !== 'mail' ? 'settings-mode' : '',
+      this.sidebarOpenMobile ? 'sidebar-open' : '',
+      this.selectedThreadId ? 'has-thread' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    return html`
+      <signet-canvas-backdrop
+        .theme=${this.activeTheme}
+        .previewScriptSource=${this.previewCanvasSource}
+      ></signet-canvas-backdrop>
+
+      <div class=${shellClasses}>
+        <div class="mobile-backdrop" @click=${() => (this.sidebarOpenMobile = false)}></div>
+
+        <signet-sidebar
+          .views=${this.views}
+          .tags=${this.tags}
+          .accounts=${this.accounts}
+          .stats=${this.stats}
+          .activeView=${this.activeView}
+          .activeTag=${this.activeTag}
+          .activeAccountId=${this.activeAccountId}
+          .activeSection=${this.activeSection}
+          .themeMode=${this.activeTheme?.baseMode ?? 'dark'}
+          @toggle-theme-mode=${this.handleToggleThemeMode}
+          @compose=${() => {
+            this.sidebarOpenMobile = false;
+            this.replyTarget = null;
+            this.aiDraftReply = null;
+            this.composerOpen = true;
+          }}
+          @select-view=${(e: CustomEvent<{ view: string }>) => {
+            this.navigateToMail(e.detail.view);
+          }}
+          @select-tag=${(e: CustomEvent<{ tag: string }>) => {
+            this.navigateToTag(e.detail.tag);
+          }}
+          @select-account=${(e: CustomEvent<{ accountId: string }>) => {
+            this.activeAccountId = e.detail.accountId;
+            if (this.activeTag) {
+              this.navigateToTag(this.activeTag);
+            } else {
+              this.navigateToMail(this.activeView);
+            }
+          }}
+          @open-chat=${() => {
+            this.sidebarOpenMobile = false;
+            this.chatDrawerOpen = true;
+          }}
+          @open-settings=${() => this.router.goto('/settings')}
+          @open-section=${(e: CustomEvent<{ section: 'mail' | 'rules' | 'ai' | 'insights' | 'themes' | 'accounts' | 'settings' }>) => {
+            const map: Record<string, string> = {
+              rules: '/rules',
+              ai: '/ai',
+              insights: '/insights/records',
+              themes: '/themes/themes',
+              accounts: '/accounts',
+              settings: '/settings',
+              mail: `/mail/${encodeURIComponent(this.activeView || 'inbox')}`,
+            };
+            this.router.goto(map[e.detail.section] ?? '/mail/inbox');
+          }}
+          @meta-changed=${() => void this.loadMeta()}
+          @logout=${this.handleLogout}
+        ></signet-sidebar>
+
+        ${this.router.outlet()}
+      </div>
+
+      ${this.chatDrawerOpen
+        ? html`
+            <signet-chat-drawer
+              .accountId=${this.activeAccountId}
+              @click=${() => (this.chatDrawerOpen = false)}
+              @close=${() => (this.chatDrawerOpen = false)}
+              @open-thread=${(e: CustomEvent<{ threadId: string }>) => {
+                this.chatDrawerOpen = false;
+                this.navigateToThread(e.detail.threadId);
+              }}
+            ></signet-chat-drawer>
+          `
+        : null}
+
+      ${this.helpDrawerOpen
+        ? html`
+            <signet-help-drawer
+              .topicId=${this.helpTopicId}
+              @click=${() => (this.helpDrawerOpen = false)}
+              @close=${() => (this.helpDrawerOpen = false)}
+              @select-topic=${(e: CustomEvent<{ topicId: string }>) => (this.helpTopicId = e.detail.topicId)}
+            ></signet-help-drawer>
+          `
+        : null}
+
+      ${this.attachmentPreview
+        ? html`
+            <signet-attachment-viewer
+              .messageId=${this.attachmentPreview.messageId}
+              .attachments=${this.attachmentPreview.attachments}
+              .activeIndex=${this.attachmentPreview.index}
+              @click=${() => (this.attachmentPreview = null)}
+              @close=${() => (this.attachmentPreview = null)}
+            ></signet-attachment-viewer>
+          `
+        : null}
+
+      ${this.composerOpen
+        ? html`
+            <signet-composer
+              .accounts=${this.accounts}
+              .replyTo=${this.replyTarget}
+              .aiDraft=${this.aiDraftReply}
+              @close=${() => {
+                this.composerOpen = false;
+                this.replyTarget = null;
+                this.aiDraftReply = null;
+              }}
+              @sent=${async (e: CustomEvent<{ threadId: string }>) => {
+                this.composerOpen = false;
+                this.replyTarget = null;
+                this.aiDraftReply = null;
+                await Promise.all([this.loadMeta(), this.loadThreads()]);
+                if (e.detail?.threadId) {
+                  this.navigateToThread(e.detail.threadId);
+                }
+              }}
+            ></signet-composer>
+          `
+        : null}
+    `;
+  }
+}
+
+function capitalize(str: string): string {
+  return str ? str.charAt(0).toUpperCase() + str.slice(1) : '';
+}

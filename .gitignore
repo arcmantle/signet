@@ -1,0 +1,12 @@
+.env
+bin/
+obj/
+node_modules/
+dist/
+src/Signet.Server/wwwroot/
+.vs/
+.vscode/
+*.user
+*.suo
+*.log
+data/
