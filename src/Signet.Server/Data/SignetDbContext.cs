@@ -25,6 +25,8 @@ public sealed class SignetDbContext(DbContextOptions<SignetDbContext> options) :
     public DbSet<BackgroundAsset> BackgroundAssets => Set<BackgroundAsset>();
     public DbSet<CanvasScript> CanvasScripts => Set<CanvasScript>();
     public DbSet<UserSettings> UserSettings => Set<UserSettings>();
+    public DbSet<DigestSchedule> DigestSchedules => Set<DigestSchedule>();
+    public DbSet<ApiToken> ApiTokens => Set<ApiToken>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -45,6 +47,7 @@ public sealed class SignetDbContext(DbContextOptions<SignetDbContext> options) :
             b.HasKey(x => x.Id);
             b.HasIndex(x => new { x.AccountId, x.ExternalThreadKey }).IsUnique();
             b.HasIndex(x => new { x.IsTrashed, x.IsArchived, x.LastMessageAt });
+            b.HasIndex(x => x.SnoozedUntil);
             b.Property(x => x.ExternalThreadKey).HasMaxLength(512);
             b.Property(x => x.ParticipantsJson).HasColumnType("jsonb");
             b.HasOne(x => x.Account)
@@ -256,6 +259,27 @@ public sealed class SignetDbContext(DbContextOptions<SignetDbContext> options) :
             b.Property(x => x.RemoteImagePolicy).HasMaxLength(32);
             b.Property(x => x.DefaultBodyFormat).HasMaxLength(16);
             b.Property(x => x.TrustedImageDomainsJson).HasColumnType("jsonb");
+        });
+
+        modelBuilder.Entity<DigestSchedule>(b =>
+        {
+            b.ToTable("digest_schedules");
+            b.HasKey(x => x.Id);
+            b.Property(x => x.Name).HasMaxLength(150);
+            b.Property(x => x.DigestType).HasMaxLength(32);
+            b.Property(x => x.WebhookFormat).HasMaxLength(24);
+            b.HasIndex(x => new { x.Enabled, x.NextRunAt });
+        });
+
+        modelBuilder.Entity<ApiToken>(b =>
+        {
+            b.ToTable("api_tokens");
+            b.HasKey(x => x.Id);
+            b.Property(x => x.Name).HasMaxLength(150);
+            b.Property(x => x.TokenPrefix).HasMaxLength(32);
+            b.Property(x => x.TokenHash).HasMaxLength(128);
+            b.Property(x => x.Scopes).HasMaxLength(256);
+            b.HasIndex(x => x.TokenHash).IsUnique();
         });
     }
 }

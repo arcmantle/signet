@@ -173,6 +173,19 @@ public sealed class CustomDomainProvider(
             payload["bcc"] = new JsonArray(command.Bcc.Select(x => JsonValue.Create(x.Trim())).ToArray());
         if (!string.IsNullOrWhiteSpace(command.BodyHtml))
             payload["html"] = command.BodyHtml;
+        if (command.Attachments is { Count: > 0 })
+        {
+            var attArr = new JsonArray();
+            foreach (var att in command.Attachments)
+            {
+                attArr.Add(new JsonObject
+                {
+                    ["filename"] = att.FileName,
+                    ["content"] = Convert.ToBase64String(att.Content)
+                });
+            }
+            payload["attachments"] = attArr;
+        }
 
         var http = httpClientFactory.CreateClient("SignetAi");
         using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.resend.com/emails")
@@ -224,6 +237,16 @@ public sealed class CustomDomainProvider(
 
         var builder = new BodyBuilder { TextBody = command.BodyText };
         if (!string.IsNullOrWhiteSpace(command.BodyHtml)) builder.HtmlBody = command.BodyHtml;
+        if (command.Attachments is { Count: > 0 })
+        {
+            foreach (var att in command.Attachments)
+            {
+                var ctVal = ContentType.TryParse(att.ContentType, out var parsedCt)
+                    ? parsedCt
+                    : new ContentType("application", "octet-stream");
+                builder.Attachments.Add(att.FileName, att.Content, ctVal);
+            }
+        }
         mime.Body = builder.ToMessageBody();
         return mime;
     }

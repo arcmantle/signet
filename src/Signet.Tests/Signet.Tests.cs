@@ -409,4 +409,65 @@ public sealed class SignetCoreTests
             Size = size;
         }
     }
+
+    [Fact]
+    public void SenderEndpoints_ParsesRfc8058OneClickAndMailtoUnsubscribeHeaders()
+    {
+        var oneClick = SenderEndpoints.ParseListUnsubscribe(
+            "<mailto:unsub@news.example.com?subject=unsub>, <https://news.example.com/unsub/abc>",
+            "List-Unsubscribe=One-Click");
+        Assert.True(oneClick.HasUnsubscribe);
+        Assert.True(oneClick.SupportsOneClickPost);
+        Assert.Equal("https://news.example.com/unsub/abc", oneClick.HttpUrl);
+        Assert.Equal("mailto:unsub@news.example.com?subject=unsub", oneClick.Mailto);
+
+        var mailtoOnly = SenderEndpoints.ParseListUnsubscribe("<mailto:leave@list.org>", null);
+        Assert.True(mailtoOnly.HasUnsubscribe);
+        Assert.False(mailtoOnly.SupportsOneClickPost);
+        Assert.Null(mailtoOnly.HttpUrl);
+        Assert.Equal("mailto:leave@list.org", mailtoOnly.Mailto);
+
+        var none = SenderEndpoints.ParseListUnsubscribe(null, null);
+        Assert.False(none.HasUnsubscribe);
+    }
+
+    [Fact]
+    public void AutomationAndMcp_GeneratesHashedApiTokens_AndExposesSafeTools()
+    {
+        var token = AutomationAndMcpEndpoints.GenerateApiToken();
+        Assert.StartsWith("sig_", token);
+        Assert.True(token.Length >= 32);
+
+        var hash1 = AutomationAndMcpEndpoints.HashToken(token);
+        var hash2 = AutomationAndMcpEndpoints.HashToken($"  {token}  ");
+        Assert.Equal(hash1, hash2);
+        Assert.Equal(64, hash1.Length);
+
+        var tools = AutomationAndMcpEndpoints.GetMcpToolDefinitions();
+        Assert.Equal(6, tools.Length);
+        var serialized = System.Text.Json.JsonSerializer.Serialize(tools);
+        Assert.Contains("search_emails", serialized);
+        Assert.Contains("create_draft", serialized);
+        Assert.DoesNotContain("send_email", serialized);
+    }
+
+    [Fact]
+    public void OutboundAttachments_AreEmbeddedInMimeMessage()
+    {
+        var cmd = new SendEmailCommand(
+            To: ["alice@example.com"],
+            Cc: ["carol@example.com"],
+            Bcc: [],
+            Subject: "Quarterly Report",
+            BodyText: "See attached CSV.",
+            Attachments:
+            [
+                new OutboundAttachment("report.csv", "text/csv", Encoding.UTF8.GetBytes("a,b\n1,2\n"))
+            ]);
+
+        var mime = CustomDomainProvider.BuildMimeMessage("Jane", "jane@mydomain.com", cmd);
+        var parsed = MimeMessageParser.Parse(mime);
+        Assert.Single(parsed.Attachments);
+        Assert.Equal("report.csv", parsed.Attachments[0].FileName);
+    }
 }

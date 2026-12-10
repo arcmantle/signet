@@ -1,7 +1,11 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Signet.Server.AI;
 using Signet.Server.Data;
+using Signet.Server.Endpoints;
+using Signet.Server.Realtime;
+using Signet.Server.Services;
 
 namespace Signet.Server.Workers;
 
@@ -11,16 +15,27 @@ namespace Signet.Server.Workers;
 /// </summary>
 public sealed class JobQueueWorker(
     IServiceScopeFactory scopeFactory,
+    EventStreamHub events,
+    IHttpClientFactory httpClientFactory,
     ILogger<JobQueueWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        logger.LogInformation("Signet JobQueueWorker started (AI triage & rule pipelines active).");
+        logger.LogInformation("Signet JobQueueWorker started (AI triage, rule pipelines, snooze wake-up & digest scheduler active).");
+
+        var lastMaintenanceAt = 0L;
 
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
+                if (lastMaintenanceAt == 0 || Stopwatch.GetElapsedTime(lastMaintenanceAt) >= TimeSpan.FromSeconds(30))
+                {
+                    lastMaintenanceAt = Stopwatch.GetTimestamp();
+                    await WakeUpDueSnoozedThreadsAsync(stoppingToken);
+                    await RunDueDigestSchedulesAsync(stoppingToken);
+                }
+
                 var processed = await TryProcessNextJobAsync(stoppingToken);
                 if (!processed)
                 {
@@ -35,6 +50,87 @@ public sealed class JobQueueWorker(
             {
                 logger.LogError(ex, "JobQueueWorker loop error.");
                 await Task.Delay(TimeSpan.FromSeconds(10), stoppingToken);
+            }
+        }
+    }
+
+    private async Task WakeUpDueSnoozedThreadsAsync(CancellationToken ct)
+    {
+        using var scope = scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SignetDbContext>();
+        var ingestion = scope.ServiceProvider.GetRequiredService<MessageIngestionService>();
+
+        var now = DateTimeOffset.UtcNow;
+        var dueThreads = await db.Threads
+            .Include(t => t.Messages)
+            .Where(t => !t.IsTrashed && t.SnoozedUntil != null && t.SnoozedUntil <= now)
+            .Take(50)
+            .ToListAsync(ct);
+
+        if (dueThreads.Count == 0) return;
+
+        foreach (var thread in dueThreads)
+        {
+            thread.SnoozedUntil = null;
+            thread.IsArchived = false;
+            thread.UpdatedAt = now;
+
+            var latest = thread.Messages.OrderByDescending(m => m.SentAt).FirstOrDefault();
+            if (latest is not null)
+            {
+                latest.IsArchived = false;
+                latest.IsRead = false;
+            }
+            foreach (var m in thread.Messages)
+            {
+                m.IsArchived = false;
+            }
+        }
+
+        await db.SaveChangesAsync(ct);
+        await ingestion.RefreshThreadRollupsBatchAsync(dueThreads.Select(t => t.Id).ToList(), ct);
+
+        foreach (var thread in dueThreads)
+        {
+            events.Publish("message.ingested", new
+            {
+                accountId = thread.AccountId,
+                threadId = thread.Id,
+                subject = thread.Subject,
+                unsnoozed = true
+            });
+        }
+
+        logger.LogInformation("Woke up {Count} snoozed thread(s) back into Inbox.", dueThreads.Count);
+    }
+
+    private async Task RunDueDigestSchedulesAsync(CancellationToken ct)
+    {
+        using var scope = scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SignetDbContext>();
+        var insights = scope.ServiceProvider.GetRequiredService<AiDraftAndInsightsService>();
+
+        var now = DateTimeOffset.UtcNow;
+        var dueSchedules = await db.DigestSchedules
+            .Where(s => s.Enabled && s.NextRunAt <= now)
+            .Take(5)
+            .ToListAsync(ct);
+
+        foreach (var schedule in dueSchedules)
+        {
+            try
+            {
+                var (digest, status) = await AutomationAndMcpEndpoints.ExecuteScheduledDigestAsync(
+                    schedule, db, insights, httpClientFactory, ct);
+                logger.LogInformation("Executed scheduled digest '{Name}' ({Title}): {Status}", schedule.Name, digest.Title, status);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Scheduled digest '{Name}' failed.", schedule.Name);
+                schedule.LastRunAt = now;
+                schedule.NextRunAt = now.AddHours(Math.Max(1, schedule.IntervalHours));
+                schedule.LastStatus = $"Error: {ex.Message}";
+                await db.SaveChangesAsync(ct);
             }
         }
     }

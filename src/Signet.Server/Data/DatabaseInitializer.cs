@@ -163,6 +163,38 @@ public static class DatabaseInitializer
                 "CompactListDensity" boolean NOT NULL DEFAULT false,
                 "UpdatedAt" timestamptz NOT NULL DEFAULT now()
             );
+
+            -- Phase 5 additive columns & tables (snooze, digest schedules, API tokens/MCP)
+            ALTER TABLE threads ADD COLUMN IF NOT EXISTS "SnoozedUntil" timestamptz NULL;
+            CREATE INDEX IF NOT EXISTS idx_threads_snoozed ON threads("SnoozedUntil") WHERE "SnoozedUntil" IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_messages_from_address ON messages(lower("FromAddress"));
+
+            CREATE TABLE IF NOT EXISTS digest_schedules (
+                "Id" uuid PRIMARY KEY,
+                "Name" varchar(150) NOT NULL,
+                "DigestType" varchar(32) NOT NULL DEFAULT 'daily_briefing',
+                "WindowHours" int NOT NULL DEFAULT 24,
+                "IntervalHours" int NOT NULL DEFAULT 24,
+                "WebhookUrl" text NOT NULL DEFAULT '',
+                "WebhookFormat" varchar(24) NOT NULL DEFAULT 'generic',
+                "Enabled" boolean NOT NULL DEFAULT true,
+                "NextRunAt" timestamptz NOT NULL DEFAULT now(),
+                "LastRunAt" timestamptz NULL,
+                "LastStatus" text NULL,
+                "CreatedAt" timestamptz NOT NULL DEFAULT now()
+            );
+            CREATE INDEX IF NOT EXISTS idx_digest_schedules_due ON digest_schedules("Enabled", "NextRunAt");
+
+            CREATE TABLE IF NOT EXISTS api_tokens (
+                "Id" uuid PRIMARY KEY,
+                "Name" varchar(150) NOT NULL,
+                "TokenPrefix" varchar(32) NOT NULL,
+                "TokenHash" varchar(128) NOT NULL UNIQUE,
+                "Scopes" varchar(256) NOT NULL DEFAULT 'read,search,draft',
+                "CreatedAt" timestamptz NOT NULL DEFAULT now(),
+                "LastUsedAt" timestamptz NULL,
+                "RevokedAt" timestamptz NULL
+            );
             """, ct);
 
         if (!await db.UserSettings.AnyAsync(ct))
@@ -208,6 +240,20 @@ public static class DatabaseInitializer
                 new SavedView { Name = "Archive", Slug = "archive", Icon = "archive", FilterJson = """{"archived":true,"trashed":false}""", SortOrder = 5, IsSystem = true },
                 new SavedView { Name = "Trash", Slug = "trash", Icon = "trash", FilterJson = """{"trashed":true}""", SortOrder = 6, IsSystem = true }
             );
+            await db.SaveChangesAsync(ct);
+        }
+
+        if (!await db.SavedViews.AnyAsync(v => v.Slug == "snoozed", ct))
+        {
+            db.SavedViews.Add(new SavedView
+            {
+                Name = "Snoozed",
+                Slug = "snoozed",
+                Icon = "snooze",
+                FilterJson = """{"snoozedOnly":true,"trashed":false}""",
+                SortOrder = 3,
+                IsSystem = true
+            });
             await db.SaveChangesAsync(ct);
         }
 

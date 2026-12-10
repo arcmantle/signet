@@ -1,227 +1,410 @@
 import { LitElement, css, html } from 'lit';
-import { customElement, property } from 'lit/decorators.js';
-import type { ThreadSummary } from '../api/types';
+import { customElement, property, state } from 'lit/decorators.js';
+import type { BulkThreadActionPayload, TagItem, ThreadSummary } from '../api/types';
 import { formatRelativeDate } from '../api/client';
 import { shadowReset } from '../styles/shared';
 
 @customElement('signet-thread-list')
 export class SignetThreadList extends LitElement {
   @property({ type: Array }) threads: ThreadSummary[] = [];
+  @property({ type: Array }) allTags: TagItem[] = [];
   @property({ type: Number }) total = 0;
   @property({ type: String }) selectedThreadId = '';
   @property({ type: String }) searchQuery = '';
+  @property({ type: String }) activeSender = '';
   @property({ type: String }) title = 'Inbox';
   @property({ type: Boolean }) loading = false;
+  @property({ type: Boolean }) loadingMore = false;
+  @property({ type: Boolean }) hasMore = false;
   @property({ type: Boolean }) showAiSummaries = true;
   @property({ type: Boolean, reflect: true }) compact = false;
 
-  static styles = [shadowReset, css`
-    :host {
-      display: flex;
-      flex-direction: column;
-      height: 100%;
-      min-height: 0;
-      overflow: hidden;
-      background: var(--bg-canvas);
-      backdrop-filter: var(--surface-backdrop);
-      border-right: 1px solid var(--border-subtle);
-    }
-    .toolbar {
-      padding: 12px 14px;
-      border-bottom: 1px solid var(--border-subtle);
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .top-row {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-    .menu-btn {
-      display: none;
-      background: var(--bg-elevated);
-      border: 1px solid var(--border-subtle);
-      color: var(--text-primary);
-      border-radius: var(--radius-sm);
-      padding: 5px 9px;
-      cursor: pointer;
-    }
-    @media (max-width: 900px) {
-      .menu-btn {
-        display: inline-flex;
-      }
-    }
-    h2 {
-      margin: 0;
-      font-size: 16px;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-      flex: 1;
-      text-transform: capitalize;
-    }
-    .count {
-      font-size: 12px;
-      color: var(--text-muted);
-    }
-    .refresh-btn {
-      border: 1px solid var(--border-subtle);
-      background: var(--bg-surface);
-      color: var(--text-secondary);
-      border-radius: var(--radius-sm);
-      padding: 5px 9px;
-      font-size: 12px;
-      cursor: pointer;
-    }
-    .refresh-btn:hover {
-      color: var(--text-primary);
-      background: var(--bg-hover);
-    }
-    .search-box {
-      width: 100%;
-      padding: 8px 11px;
-      border-radius: var(--radius-md);
-      border: 1px solid var(--border-subtle);
-      background: var(--bg-surface);
-      color: var(--text-primary);
-      font-size: 13px;
-      outline: none;
-    }
-    .search-box:focus {
-      border-color: var(--accent);
-      box-shadow: 0 0 0 2px var(--accent-soft);
-    }
-    .list {
-      flex: 1;
-      min-height: 0;
-      overflow-y: auto;
-      overscroll-behavior: contain;
-    }
-    .row {
-      padding: 12px 14px;
-      border-bottom: 1px solid var(--border-subtle);
-      cursor: pointer;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      transition: background 0.1s ease;
-    }
-    .row:hover {
-      background: var(--bg-hover);
-    }
-    :host([compact]) .row {
-      padding: 7px 12px;
-      gap: 2px;
-    }
-    :host([compact]) .meta-row {
-      margin-top: 1px;
-    }
-    .row.selected {
-      background: var(--bg-active);
-      box-shadow: inset 3px 0 0 var(--accent);
-    }
-    .row-head {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .unread-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--accent);
-      flex-shrink: 0;
-    }
-    .sender {
-      flex: 1;
-      font-size: 13px;
-      color: var(--text-secondary);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .row.unread .sender,
-    .row.unread .subject {
-      color: var(--text-primary);
-      font-weight: 600;
-    }
-    .msg-count {
-      font-size: 11px;
-      color: var(--text-muted);
-      background: var(--bg-elevated);
-      padding: 0 6px;
-      border-radius: 999px;
-    }
-    .time {
-      font-size: 11px;
-      color: var(--text-muted);
-      flex-shrink: 0;
-    }
-    .subject {
-      font-size: 13px;
-      color: var(--text-primary);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .snippet {
-      font-size: 12px;
-      color: var(--text-muted);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .meta-row {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      margin-top: 2px;
-      flex-wrap: wrap;
-    }
-    .tag-chip {
-      font-size: 10px;
-      font-weight: 600;
-      padding: 1px 6px;
-      border-radius: 999px;
-      border: 1px solid currentColor;
-      opacity: 0.9;
-    }
-    .prio-pill {
-      font-size: 10px;
-      font-weight: 700;
-      padding: 1px 6px;
-      border-radius: 999px;
-      background: var(--bg-elevated);
-      color: var(--text-secondary);
-    }
-    .prio-pill.high {
-      background: rgba(239, 68, 68, 0.18);
-      color: #fca5a5;
-    }
-    .prio-pill.med {
-      background: rgba(245, 158, 11, 0.18);
-      color: #fcd34d;
-    }
-    .prio-pill.low {
-      background: rgba(148, 163, 184, 0.14);
-      color: #94a3b8;
-    }
-    .star {
-      color: #f59e0b;
-      font-size: 12px;
-    }
-    .empty {
-      padding: 48px 24px;
-      text-align: center;
-      color: var(--text-muted);
-      font-size: 13px;
-    }
-  `];
-
+  @state() private selectedIds: Set<string> = new Set();
+  @state() private showBulkTagMenu = false;
+  private lastClickedIdx = -1;
   private searchTimer: number | null = null;
+  private sentinelObserver: IntersectionObserver | null = null;
+
+  static styles = [
+    shadowReset,
+    css`
+      :host {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        min-height: 0;
+        overflow: hidden;
+        background: var(--bg-canvas);
+        backdrop-filter: var(--surface-backdrop);
+        border-right: 1px solid var(--border-subtle);
+      }
+      .toolbar {
+        padding: 12px 14px;
+        border-bottom: 1px solid var(--border-subtle);
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+      .top-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .menu-btn {
+        display: none;
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-subtle);
+        color: var(--text-primary);
+        border-radius: var(--radius-sm);
+        padding: 5px 9px;
+        cursor: pointer;
+      }
+      @media (max-width: 900px) {
+        .menu-btn {
+          display: inline-flex;
+        }
+      }
+      h2 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        flex: 1;
+        text-transform: capitalize;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .count {
+        font-size: 12px;
+        color: var(--text-muted);
+      }
+      .refresh-btn {
+        border: 1px solid var(--border-subtle);
+        background: var(--bg-surface);
+        color: var(--text-secondary);
+        border-radius: var(--radius-sm);
+        padding: 5px 9px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .refresh-btn:hover {
+        color: var(--text-primary);
+        background: var(--bg-hover);
+      }
+      .search-box {
+        width: 100%;
+        padding: 8px 11px;
+        border-radius: var(--radius-md);
+        border: 1px solid var(--border-subtle);
+        background: var(--bg-surface);
+        color: var(--text-primary);
+        font-size: 13px;
+        outline: none;
+      }
+      .search-box:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 2px var(--accent-soft);
+      }
+      .sender-filter-pill {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 5px 9px;
+        border-radius: var(--radius-sm);
+        background: var(--accent-soft);
+        border: 1px solid var(--accent);
+        font-size: 11px;
+        color: var(--text-primary);
+      }
+      .sender-filter-pill button {
+        border: none;
+        background: transparent;
+        color: var(--text-primary);
+        cursor: pointer;
+        font-weight: 700;
+      }
+      .bulk-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 5px;
+        padding: 8px 12px;
+        background: var(--bg-elevated);
+        border-bottom: 1px solid var(--border-strong);
+        position: relative;
+      }
+      .bulk-count {
+        font-size: 11px;
+        font-weight: 700;
+        color: var(--text-primary);
+        margin-right: 4px;
+      }
+      .bulk-btn {
+        padding: 4px 8px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-subtle);
+        background: var(--bg-surface);
+        color: var(--text-primary);
+        font-size: 11px;
+        cursor: pointer;
+      }
+      .bulk-btn:hover {
+        background: var(--bg-hover);
+        border-color: var(--border-strong);
+      }
+      .bulk-btn.danger:hover {
+        border-color: var(--danger);
+        color: #fca5a5;
+      }
+      .tag-menu {
+        position: absolute;
+        left: 12px;
+        top: calc(100% + 4px);
+        z-index: 25;
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-md);
+        padding: 6px;
+        min-width: 170px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .tag-opt {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 8px;
+        border-radius: var(--radius-sm);
+        border: none;
+        background: transparent;
+        color: var(--text-primary);
+        font-size: 12px;
+        cursor: pointer;
+        text-align: left;
+      }
+      .tag-opt:hover {
+        background: var(--bg-hover);
+      }
+      .list {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+      .row {
+        padding: 12px 14px;
+        border-bottom: 1px solid var(--border-subtle);
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        transition: background 0.1s ease;
+      }
+      .row:hover {
+        background: var(--bg-hover);
+      }
+      :host([compact]) .row {
+        padding: 7px 12px;
+        gap: 2px;
+      }
+      :host([compact]) .meta-row {
+        margin-top: 1px;
+      }
+      .row.selected {
+        background: var(--bg-active);
+        box-shadow: inset 3px 0 0 var(--accent);
+      }
+      .row.checked {
+        background: color-mix(in srgb, var(--accent) 12%, transparent);
+      }
+      .row-head {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      .row-check {
+        width: 14px;
+        height: 14px;
+        margin: 0;
+        accent-color: var(--accent);
+        cursor: pointer;
+        flex-shrink: 0;
+        opacity: 0.35;
+      }
+      .row:hover .row-check,
+      .row.checked .row-check,
+      .list.selecting .row-check {
+        opacity: 1;
+      }
+      .unread-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--accent);
+        flex-shrink: 0;
+      }
+      .sender {
+        flex: 1;
+        font-size: 13px;
+        color: var(--text-secondary);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .row.unread .sender,
+      .row.unread .subject {
+        color: var(--text-primary);
+        font-weight: 600;
+      }
+      .msg-count {
+        font-size: 11px;
+        color: var(--text-muted);
+        background: var(--bg-elevated);
+        padding: 0 6px;
+        border-radius: 999px;
+      }
+      .time {
+        font-size: 11px;
+        color: var(--text-muted);
+        flex-shrink: 0;
+      }
+      .subject {
+        font-size: 13px;
+        color: var(--text-primary);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .snippet {
+        font-size: 12px;
+        color: var(--text-muted);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .meta-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 2px;
+        flex-wrap: wrap;
+      }
+      .tag-chip {
+        font-size: 10px;
+        font-weight: 600;
+        padding: 1px 6px;
+        border-radius: 999px;
+        border: 1px solid currentColor;
+        opacity: 0.9;
+      }
+      .snooze-chip {
+        font-size: 10px;
+        font-weight: 600;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: rgba(245, 158, 11, 0.18);
+        color: #fcd34d;
+      }
+      .prio-pill {
+        font-size: 10px;
+        font-weight: 700;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: var(--bg-elevated);
+        color: var(--text-secondary);
+      }
+      .prio-pill.high {
+        background: rgba(239, 68, 68, 0.18);
+        color: #fca5a5;
+      }
+      .prio-pill.med {
+        background: rgba(245, 158, 11, 0.18);
+        color: #fcd34d;
+      }
+      .prio-pill.low {
+        background: rgba(148, 163, 184, 0.14);
+        color: #94a3b8;
+      }
+      .star {
+        color: #f59e0b;
+        font-size: 12px;
+      }
+      .empty {
+        padding: 48px 24px;
+        text-align: center;
+        color: var(--text-muted);
+        font-size: 13px;
+      }
+      .load-more-wrap {
+        padding: 14px;
+        text-align: center;
+      }
+      .load-more-btn {
+        padding: 7px 14px;
+        border-radius: var(--radius-md);
+        border: 1px solid var(--border-subtle);
+        background: var(--bg-surface);
+        color: var(--text-secondary);
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .load-more-btn:hover:not(:disabled) {
+        color: var(--text-primary);
+        border-color: var(--border-strong);
+      }
+    `,
+  ];
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    this.sentinelObserver?.disconnect();
+    this.sentinelObserver = null;
+  }
+
+  protected updated(changed: Map<string, unknown>) {
+    if (changed.has('threads')) {
+      // Prune selected IDs that are no longer in the current list
+      const valid = new Set(this.threads.map((t) => t.id));
+      let pruned = false;
+      const next = new Set<string>();
+      for (const id of this.selectedIds) {
+        if (valid.has(id)) next.add(id);
+        else pruned = true;
+      }
+      if (pruned) this.selectedIds = next;
+    }
+
+    this.setupSentinelObserver();
+  }
+
+  private setupSentinelObserver() {
+    this.sentinelObserver?.disconnect();
+    const sentinel = this.renderRoot.querySelector<HTMLElement>('.scroll-sentinel');
+    const root = this.renderRoot.querySelector<HTMLElement>('.list');
+    if (!sentinel || !root || !this.hasMore) return;
+
+    this.sentinelObserver = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting) && this.hasMore && !this.loading && !this.loadingMore) {
+          this.dispatchEvent(new CustomEvent('load-more', { bubbles: true, composed: true }));
+        }
+      },
+      { root, rootMargin: '220px' }
+    );
+    this.sentinelObserver.observe(sentinel);
+  }
 
   public focusSearch() {
     this.renderRoot.querySelector<HTMLInputElement>('.search-box')?.focus();
+  }
+
+  public clearSelection() {
+    this.selectedIds = new Set();
+    this.showBulkTagMenu = false;
   }
 
   private onSearchInput(e: InputEvent) {
@@ -232,12 +415,53 @@ export class SignetThreadList extends LitElement {
     }, 220);
   }
 
+  private toggleRowSelection(e: MouseEvent, threadId: string, idx: number) {
+    e.stopPropagation();
+    const next = new Set(this.selectedIds);
+    if (e.shiftKey && this.lastClickedIdx >= 0) {
+      const start = Math.min(this.lastClickedIdx, idx);
+      const end = Math.max(this.lastClickedIdx, idx);
+      for (let i = start; i <= end; i++) {
+        next.add(this.threads[i].id);
+      }
+    } else if (next.has(threadId)) {
+      next.delete(threadId);
+    } else {
+      next.add(threadId);
+    }
+    this.lastClickedIdx = idx;
+    this.selectedIds = next;
+  }
+
+  private emitBulk(action: Omit<BulkThreadActionPayload, 'threadIds'>) {
+    const threadIds = Array.from(this.selectedIds);
+    if (threadIds.length === 0) return;
+    this.showBulkTagMenu = false;
+    this.dispatchEvent(
+      new CustomEvent<BulkThreadActionPayload>('bulk-action', {
+        detail: { threadIds, ...action },
+        bubbles: true,
+        composed: true,
+      })
+    );
+    this.selectedIds = new Set();
+  }
+
+  private tomorrowMorningIso(): string {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    d.setHours(9, 0, 0, 0);
+    return d.toISOString();
+  }
+
   private formatParticipants(t: ThreadSummary): string {
     if (!t.participants || t.participants.length === 0) return '(unknown)';
     return t.participants.map((p) => p.name || p.address).slice(0, 3).join(', ');
   }
 
   render() {
+    const selCount = this.selectedIds.size;
+
     return html`
       <div class="toolbar">
         <div class="top-row">
@@ -265,51 +489,138 @@ export class SignetThreadList extends LitElement {
           .value=${this.searchQuery}
           @input=${this.onSearchInput}
         />
+
+        ${this.activeSender
+          ? html`
+              <div class="sender-filter-pill">
+                <span>Sender: <strong>${this.activeSender}</strong></span>
+                <button
+                  type="button"
+                  title="Clear sender filter"
+                  @click=${() => this.dispatchEvent(new CustomEvent('clear-sender-filter', { bubbles: true, composed: true }))}
+                >
+                  ×
+                </button>
+              </div>
+            `
+          : null}
       </div>
 
-      <div class="list">
+      ${selCount > 0
+        ? html`
+            <div class="bulk-bar">
+              <span class="bulk-count">${selCount} selected</span>
+              <button class="bulk-btn" @click=${() => this.emitBulk({ isRead: true })}>✓ Read</button>
+              <button class="bulk-btn" @click=${() => this.emitBulk({ isArchived: true })}>▣ Archive</button>
+              <button class="bulk-btn" @click=${() => this.emitBulk({ isStarred: true })}>★ Star</button>
+              <button
+                class="bulk-btn"
+                title="Snooze until tomorrow 9:00 AM"
+                @click=${() => this.emitBulk({ snoozedUntil: this.tomorrowMorningIso() })}
+              >
+                ⏰ Snooze
+              </button>
+              <button class="bulk-btn" @click=${() => (this.showBulkTagMenu = !this.showBulkTagMenu)}>🏷 Tag</button>
+              <button class="bulk-btn danger" @click=${() => this.emitBulk({ isTrashed: true })}>⌫ Trash</button>
+              <button
+                class="bulk-btn"
+                @click=${() =>
+                  (this.selectedIds =
+                    selCount === this.threads.length ? new Set() : new Set(this.threads.map((t) => t.id)))}
+              >
+                ${selCount === this.threads.length ? 'None' : 'All'}
+              </button>
+              <button class="bulk-btn" @click=${() => this.clearSelection()}>✕</button>
+
+              ${this.showBulkTagMenu
+                ? html`
+                    <div class="tag-menu">
+                      ${this.allTags.map(
+                        (tag) => html`
+                          <button class="tag-opt" @click=${() => this.emitBulk({ addTagId: tag.id })}>
+                            <span style="color:${tag.color}">●</span>
+                            <span>${tag.name}</span>
+                          </button>
+                        `
+                      )}
+                    </div>
+                  `
+                : null}
+            </div>
+          `
+        : null}
+
+      <div class="list ${selCount > 0 ? 'selecting' : ''}">
         ${this.loading && this.threads.length === 0
           ? html`<div class="empty">Loading messages…</div>`
           : this.threads.length === 0
             ? html`<div class="empty">No conversations here yet.</div>`
-            : this.threads.map(
-                (t) => html`
-                  <div
-                    class="row ${t.unreadCount > 0 ? 'unread' : ''} ${t.id === this.selectedThreadId ? 'selected' : ''}"
-                    @click=${() =>
-                      this.dispatchEvent(
-                        new CustomEvent('select-thread', { detail: { threadId: t.id }, bubbles: true, composed: true })
-                      )}
-                  >
-                    <div class="row-head">
-                      ${t.unreadCount > 0 ? html`<span class="unread-dot"></span>` : null}
-                      <span class="sender">${this.formatParticipants(t)}</span>
-                      ${t.messageCount > 1 ? html`<span class="msg-count">${t.messageCount}</span>` : null}
-                      ${t.isStarred ? html`<span class="star">★</span>` : null}
-                      ${t.hasAttachments ? html`<span class="time">📎</span>` : null}
-                      <span class="time">${formatRelativeDate(t.lastMessageAt)}</span>
+            : html`
+                ${this.threads.map((t, idx) => {
+                  const isChecked = this.selectedIds.has(t.id);
+                  return html`
+                    <div
+                      class="row ${t.unreadCount > 0 ? 'unread' : ''} ${t.id === this.selectedThreadId ? 'selected' : ''} ${isChecked ? 'checked' : ''}"
+                      @click=${() =>
+                        this.dispatchEvent(
+                          new CustomEvent('select-thread', { detail: { threadId: t.id }, bubbles: true, composed: true })
+                        )}
+                    >
+                      <div class="row-head">
+                        <input
+                          type="checkbox"
+                          class="row-check"
+                          .checked=${isChecked}
+                          @click=${(e: MouseEvent) => this.toggleRowSelection(e, t.id, idx)}
+                        />
+                        ${t.unreadCount > 0 ? html`<span class="unread-dot"></span>` : null}
+                        <span class="sender">${this.formatParticipants(t)}</span>
+                        ${t.messageCount > 1 ? html`<span class="msg-count">${t.messageCount}</span>` : null}
+                        ${t.isStarred ? html`<span class="star">★</span>` : null}
+                        ${t.hasAttachments ? html`<span class="time">📎</span>` : null}
+                        <span class="time">${formatRelativeDate(t.lastMessageAt)}</span>
+                      </div>
+                      <div class="subject">${t.subject}</div>
+                      <div class="snippet">${(this.showAiSummaries ? t.aiSummary : null) || t.snippet || '(empty message)'}</div>
+                      ${t.tags.length > 0 || t.aiCategory || t.aiPriority != null || t.snoozedUntil
+                        ? html`
+                            <div class="meta-row">
+                              ${t.snoozedUntil
+                                ? html`<span class="snooze-chip">⏰ ${new Date(t.snoozedUntil).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>`
+                                : null}
+                              ${t.aiPriority != null
+                                ? html`<span class="prio-pill ${t.aiPriority >= 75 ? 'high' : t.aiPriority >= 45 ? 'med' : 'low'}">P${t.aiPriority}</span>`
+                                : null}
+                              ${t.aiCategory
+                                ? html`<span class="tag-chip" style="color:#94a3b8">${t.aiCategory}</span>`
+                                : null}
+                              ${t.tags.map(
+                                (tag) =>
+                                  html`<span class="tag-chip" style="color:${tag.color}">${tag.name}</span>`
+                              )}
+                            </div>
+                          `
+                        : null}
                     </div>
-                    <div class="subject">${t.subject}</div>
-                    <div class="snippet">${(this.showAiSummaries ? t.aiSummary : null) || t.snippet || '(empty message)'}</div>
-                    ${t.tags.length > 0 || t.aiCategory || t.aiPriority != null
-                      ? html`
-                          <div class="meta-row">
-                            ${t.aiPriority != null
-                              ? html`<span class="prio-pill ${t.aiPriority >= 75 ? 'high' : t.aiPriority >= 45 ? 'med' : 'low'}">P${t.aiPriority}</span>`
-                              : null}
-                            ${t.aiCategory
-                              ? html`<span class="tag-chip" style="color:#94a3b8">${t.aiCategory}</span>`
-                              : null}
-                            ${t.tags.map(
-                              (tag) =>
-                                html`<span class="tag-chip" style="color:${tag.color}">${tag.name}</span>`
-                            )}
-                          </div>
-                        `
-                      : null}
-                  </div>
-                `
-              )}
+                  `;
+                })}
+
+                ${this.hasMore
+                  ? html`
+                      <div class="load-more-wrap scroll-sentinel">
+                        <button
+                          class="load-more-btn"
+                          ?disabled=${this.loadingMore}
+                          @click=${() => this.dispatchEvent(new CustomEvent('load-more', { bubbles: true, composed: true }))}
+                        >
+                          ${this.loadingMore
+                            ? 'Loading more…'
+                            : `Load more (${this.threads.length.toLocaleString()} of ${this.total.toLocaleString()})`}
+                        </button>
+                      </div>
+                    `
+                  : null}
+              `}
       </div>
     `;
   }

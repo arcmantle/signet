@@ -80,9 +80,34 @@ await DatabaseInitializer.InitializeAsync(app.Services);
 
 app.UseAuthentication();
 
-// Optional Tailscale trust bypass when explicitly configured
+// Personal API Token authentication (for external AI agents / MCP / CLI) + optional Tailscale trust bypass
 app.Use(async (ctx, next) =>
 {
+    var authHeader = ctx.Request.Headers.Authorization.FirstOrDefault();
+    if (!(ctx.User.Identity?.IsAuthenticated ?? false) &&
+        authHeader is not null &&
+        authHeader.StartsWith("Bearer sig_", StringComparison.Ordinal))
+    {
+        var rawToken = authHeader["Bearer ".Length..].Trim();
+        var tokenHash = AutomationAndMcpEndpoints.HashToken(rawToken);
+        var db = ctx.RequestServices.GetRequiredService<SignetDbContext>();
+        var token = await db.ApiTokens.FirstOrDefaultAsync(t => t.TokenHash == tokenHash && t.RevokedAt == null);
+        if (token is not null)
+        {
+            token.LastUsedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
+
+            var identity = new ClaimsIdentity(
+                [
+                    new Claim(ClaimTypes.Name, $"token:{token.Name}"),
+                    new Claim(ClaimTypes.Role, "api_token"),
+                    new Claim("signet_auth_type", "api_token")
+                ],
+                "ApiToken");
+            ctx.User = new ClaimsPrincipal(identity);
+        }
+    }
+
     var opts = ctx.RequestServices.GetRequiredService<IOptions<SignetOptions>>().Value;
     if (opts.TrustTailscale && !(ctx.User.Identity?.IsAuthenticated ?? false))
     {
@@ -91,6 +116,25 @@ app.Use(async (ctx, next) =>
             "TailscaleTrust");
         ctx.User = new ClaimsPrincipal(identity);
     }
+
+    // Human-only safety guardrail: API tokens can NEVER send emails, delete accounts, or manage tokens
+    if (ctx.User.FindFirst("signet_auth_type")?.Value == "api_token")
+    {
+        var path = ctx.Request.Path.Value ?? "";
+        var method = ctx.Request.Method;
+        if (path.Equals("/api/messages/send", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/api/tokens", StringComparison.OrdinalIgnoreCase) ||
+            (path.StartsWith("/api/accounts", StringComparison.OrdinalIgnoreCase) && !HttpMethods.IsGet(method)))
+        {
+            ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await ctx.Response.WriteAsJsonAsync(new
+            {
+                error = "API tokens cannot send emails or modify accounts/tokens (human-only safety guardrail). Create a local draft instead."
+            });
+            return;
+        }
+    }
+
     await next();
 });
 
@@ -112,6 +156,8 @@ api.MapSearchAndChatEndpoints();
 app.MapPhase4Endpoints(api);
 app.MapThemeEndpoints(api);
 api.MapSettingsEndpoints();
+app.MapPhase5AutomationAndMcpEndpoints(api);
+api.MapSenderEndpoints();
 
 // Serve compiled TypeScript 7 + Lit PWA from wwwroot
 app.UseDefaultFiles();

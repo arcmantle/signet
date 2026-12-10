@@ -11,6 +11,11 @@ namespace Signet.Server.Endpoints;
 
 public static class MessageEndpoints
 {
+    public sealed record OutboundAttachmentDto(
+        string FileName,
+        string ContentType,
+        string Base64Data);
+
     public sealed record SendMessageRequest(
         Guid AccountId,
         List<string> To,
@@ -20,7 +25,8 @@ public static class MessageEndpoints
         string BodyText,
         string? BodyHtml = null,
         Guid? ReplyToMessageId = null,
-        Guid? DraftId = null);
+        Guid? DraftId = null,
+        List<OutboundAttachmentDto>? Attachments = null);
 
     public sealed record SaveDraftRequest(
         Guid? Id,
@@ -75,6 +81,37 @@ public static class MessageEndpoints
                 }
             }
 
+            var decodedAttachments = new List<OutboundAttachment>();
+            if (req.Attachments is { Count: > 0 })
+            {
+                long totalBytes = 0;
+                foreach (var a in req.Attachments)
+                {
+                    if (string.IsNullOrWhiteSpace(a.Base64Data)) continue;
+                    byte[] bytes;
+                    try
+                    {
+                        bytes = Convert.FromBase64String(a.Base64Data);
+                    }
+                    catch (FormatException)
+                    {
+                        return Results.BadRequest(new { error = $"Invalid base64 attachment payload for '{a.FileName}'." });
+                    }
+
+                    totalBytes += bytes.LongLength;
+                    if (bytes.LongLength > 15 * 1024 * 1024 || totalBytes > 22 * 1024 * 1024)
+                    {
+                        return Results.BadRequest(new { error = "Attachments exceed the 15 MB per-file / 22 MB total limit." });
+                    }
+
+                    var safeName = Path.GetFileName(string.IsNullOrWhiteSpace(a.FileName) ? "attachment.bin" : a.FileName.Trim());
+                    decodedAttachments.Add(new OutboundAttachment(
+                        safeName,
+                        ResolveEffectiveContentType(a.ContentType, safeName),
+                        bytes));
+                }
+            }
+
             var decryptedConfig = protector.Unprotect(account.EncryptedConfig);
             var cmd = new SendEmailCommand(
                 To: req.To,
@@ -84,7 +121,8 @@ public static class MessageEndpoints
                 BodyText: req.BodyText ?? "",
                 BodyHtml: req.BodyHtml,
                 InReplyToMessageId: inReplyTo,
-                ReferencesHeader: references);
+                ReferencesHeader: references,
+                Attachments: decodedAttachments.Count > 0 ? decodedAttachments : null);
 
             var sent = await provider.SendAsync(account.DisplayName, account.EmailAddress, decryptedConfig, cmd, ct);
             var stored = await ingestion.RecordOutboundSentMessageAsync(account, sent, req.ReplyToMessageId, ct);
@@ -199,6 +237,7 @@ public static class MessageEndpoints
         {
             var list = await db.Drafts
                 .AsNoTracking()
+                .Include(d => d.Account)
                 .OrderByDescending(d => d.UpdatedAt)
                 .ToListAsync(ct);
 
@@ -206,6 +245,7 @@ public static class MessageEndpoints
             {
                 d.Id,
                 d.AccountId,
+                AccountEmail = d.Account.EmailAddress,
                 d.ReplyToMessageId,
                 To = JsonSerializer.Deserialize<List<string>>(d.ToJson) ?? [],
                 Cc = JsonSerializer.Deserialize<List<string>>(d.CcJson) ?? [],

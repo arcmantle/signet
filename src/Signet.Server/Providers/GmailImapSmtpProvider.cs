@@ -116,6 +116,16 @@ public sealed class GmailImapSmtpProvider(ILogger<GmailImapSmtpProvider> logger)
         {
             builder.HtmlBody = command.BodyHtml;
         }
+        if (command.Attachments is { Count: > 0 })
+        {
+            foreach (var att in command.Attachments)
+            {
+                var ctVal = ContentType.TryParse(att.ContentType, out var parsedCt)
+                    ? parsedCt
+                    : new ContentType("application", "octet-stream");
+                builder.Attachments.Add(att.FileName, att.Content, ctVal);
+            }
+        }
         mime.Body = builder.ToMessageBody();
 
         using var ms = new MemoryStream();

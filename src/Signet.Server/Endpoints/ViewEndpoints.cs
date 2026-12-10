@@ -21,8 +21,10 @@ public static partial class ViewEndpoints
                 .ThenBy(v => v.Name)
                 .ToListAsync(ct);
 
-            var inboxUnread = await db.Threads.CountAsync(t => !t.IsArchived && !t.IsTrashed && t.UnreadCount > 0, ct);
+            var now = DateTimeOffset.UtcNow;
+            var inboxUnread = await db.Threads.CountAsync(t => !t.IsArchived && !t.IsTrashed && (t.SnoozedUntil == null || t.SnoozedUntil <= now) && t.UnreadCount > 0, ct);
             var totalUnread = await db.Threads.CountAsync(t => !t.IsTrashed && t.UnreadCount > 0, ct);
+            var snoozedCount = await db.Threads.CountAsync(t => !t.IsTrashed && t.SnoozedUntil != null && t.SnoozedUntil > now, ct);
             var starredCount = await db.Threads.CountAsync(t => t.IsStarred && !t.IsTrashed, ct);
 
             return Results.Ok(views.Select(v => new
@@ -38,6 +40,7 @@ public static partial class ViewEndpoints
                 {
                     "inbox" => inboxUnread,
                     "unread" => totalUnread,
+                    "snoozed" => snoozedCount,
                     "starred" => starredCount,
                     _ => 0
                 }
@@ -141,6 +144,7 @@ public static partial class ViewEndpoints
             var totalEmlBytes = await db.Messages.SumAsync(m => (long?)m.EmlSizeBytes, ct) ?? 0L;
             var totalAccounts = await db.Accounts.CountAsync(ct);
             var pendingJobs = await db.BackgroundJobs.CountAsync(j => j.Status == "pending", ct);
+            var draftCount = await db.Drafts.CountAsync(ct);
 
             return Results.Ok(new
             {
@@ -148,7 +152,8 @@ public static partial class ViewEndpoints
                 totalThreads,
                 totalEmlBytes,
                 totalAccounts,
-                pendingJobs
+                pendingJobs,
+                draftCount
             });
         });
 

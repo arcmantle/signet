@@ -10,6 +10,11 @@ public sealed record GmailProviderConfig(
 
 public sealed record ConnectionTestResult(bool Success, string Message, long? TotalMessages = null);
 
+public sealed record OutboundAttachment(
+    string FileName,
+    string ContentType,
+    byte[] Content);
+
 public sealed record SendEmailCommand(
     List<string> To,
     List<string> Cc,
@@ -18,7 +23,8 @@ public sealed record SendEmailCommand(
     string BodyText,
     string? BodyHtml = null,
     string? InReplyToMessageId = null,
-    string? ReferencesHeader = null);
+    string? ReferencesHeader = null,
+    List<OutboundAttachment>? Attachments = null);
 
 public sealed record SentEmailResult(
     string MessageIdHeader,

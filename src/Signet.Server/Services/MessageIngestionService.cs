@@ -708,6 +708,21 @@ public sealed class MessageIngestionService(
             ReceivedAt = sent.SentAt
         };
 
+        foreach (var att in parsed.Attachments)
+        {
+            entity.Attachments.Add(new EmailAttachment
+            {
+                MessageId = messageId,
+                PartIndex = att.PartIndex,
+                FileName = att.FileName,
+                ContentType = att.ContentType,
+                ContentId = att.ContentId,
+                IsInline = att.IsInline,
+                SizeBytes = att.SizeBytes,
+                ExtractionStatus = "pending"
+            });
+        }
+
         db.Messages.Add(entity);
         await db.SaveChangesAsync(ct);
 

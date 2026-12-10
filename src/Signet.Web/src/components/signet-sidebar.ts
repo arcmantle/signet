@@ -13,7 +13,7 @@ export class SignetSidebar extends LitElement {
   @property({ type: String }) activeView = 'inbox';
   @property({ type: String }) activeTag = '';
   @property({ type: String }) activeAccountId = '';
-  @property({ type: String }) activeSection: 'mail' | 'rules' | 'ai' | 'insights' | 'themes' | 'accounts' | 'settings' = 'mail';
+  @property({ type: String }) activeSection: 'mail' | 'drafts' | 'senders' | 'rules' | 'ai' | 'insights' | 'themes' | 'accounts' | 'settings' = 'mail';
   @property({ type: String }) themeMode: 'dark' | 'light' = 'dark';
 
   @state() private showNewView = false;
@@ -283,6 +283,7 @@ export class SignetSidebar extends LitElement {
     switch (slug) {
       case 'inbox': return '📥';
       case 'unread': return '●';
+      case 'snoozed': return '⏰';
       case 'starred': return '★';
       case 'sent': return '↗';
       case 'archive': return '▣';
@@ -385,6 +386,15 @@ export class SignetSidebar extends LitElement {
           `
         )}
 
+        <button
+          class="nav-item ${this.activeSection === 'drafts' ? 'active' : ''}"
+          @click=${() => this.emit('open-section', { section: 'drafts' })}
+        >
+          <span>📝</span>
+          <span class="nav-label">Drafts</span>
+          ${(this.stats?.draftCount ?? 0) > 0 ? html`<span class="badge">${this.stats?.draftCount}</span>` : null}
+        </button>
+
         <div class="section-title">Automation &amp; AI</div>
         <button
           class="nav-item"
@@ -393,6 +403,13 @@ export class SignetSidebar extends LitElement {
           <span>💬</span>
           <span class="nav-label">Ask My Email</span>
           <span class="badge">a</span>
+        </button>
+        <button
+          class="nav-item ${this.activeSection === 'senders' ? 'active' : ''}"
+          @click=${() => this.emit('open-section', { section: 'senders' })}
+        >
+          <span>📣</span>
+          <span class="nav-label">Senders &amp; Lists</span>
         </button>
         <button
           class="nav-item ${this.activeSection === 'insights' ? 'active' : ''}"

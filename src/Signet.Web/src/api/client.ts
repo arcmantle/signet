@@ -3,14 +3,18 @@ import type {
   AiDraftReplyResult,
   AiProviderProfile,
   AiSettings,
+  ApiTokenItem,
   ArchiveStats,
   AskEmailResponse,
   AuthStatus,
   BackgroundAssetItem,
+  BulkThreadActionPayload,
   CanvasScriptItem,
   CreateCustomDomainPayload,
   CreateGmailAccountPayload,
   CustomDomainWebhookInfo,
+  DigestScheduleItem,
+  DraftItem,
   EmailDigestItem,
   ExtractedRecordItem,
   HybridSearchResponse,
@@ -21,12 +25,14 @@ import type {
   RuleReplayResponse,
   RuleRunLog,
   SavedViewItem,
+  SenderListResponse,
   SendMessagePayload,
   SignetLiveEvent,
   TagItem,
   ThemeItem,
   ThreadDetail,
   ThreadListResponse,
+  UnsubscribeResult,
   UpsertThemePayload,
   UserSettings,
 } from './types';
@@ -327,6 +333,7 @@ export const api = {
     tag?: string;
     accountId?: string;
     q?: string;
+    sender?: string;
     limit?: number;
     offset?: number;
   }) => {
@@ -335,12 +342,25 @@ export const api = {
     if (params.tag) qs.set('tag', params.tag);
     if (params.accountId) qs.set('accountId', params.accountId);
     if (params.q) qs.set('q', params.q);
+    if (params.sender) qs.set('sender', params.sender);
     if (params.limit) qs.set('limit', String(params.limit));
     if (params.offset) qs.set('offset', String(params.offset));
     return request<ThreadListResponse>(`/api/threads?${qs.toString()}`);
   },
 
   getThread: (threadId: string) => request<ThreadDetail>(`/api/threads/${threadId}`),
+
+  snoozeThread: (threadId: string, until: string | null) =>
+    request<{ id: string; snoozedUntil: string | null }>(`/api/threads/${threadId}/snooze`, {
+      method: 'POST',
+      body: JSON.stringify({ until }),
+    }),
+
+  bulkThreadAction: (payload: BulkThreadActionPayload) =>
+    request<{ updatedCount: number }>('/api/threads/bulk', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   updateThreadState: (
     threadId: string,
@@ -363,6 +383,8 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  getDrafts: () => request<DraftItem[]>('/api/drafts'),
+
   saveDraft: (payload: {
     id?: string;
     accountId: string;
@@ -376,6 +398,80 @@ export const api = {
     request<{ id: string; updatedAt: string }>('/api/drafts', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  deleteDraft: (id: string) => request<void>(`/api/drafts/${id}`, { method: 'DELETE' }),
+
+  // Phase 5: Scheduled Digests, API Tokens / MCP & Senders Intelligence
+  getDigestSchedules: () => request<DigestScheduleItem[]>('/api/digests/schedules'),
+  createDigestSchedule: (payload: {
+    name: string;
+    digestType: string;
+    windowHours: number;
+    intervalHours: number;
+    webhookUrl: string;
+    webhookFormat: string;
+    enabled: boolean;
+  }) =>
+    request<DigestScheduleItem>('/api/digests/schedules', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateDigestSchedule: (
+    id: string,
+    payload: {
+      name: string;
+      digestType: string;
+      windowHours: number;
+      intervalHours: number;
+      webhookUrl: string;
+      webhookFormat: string;
+      enabled: boolean;
+    }
+  ) =>
+    request<DigestScheduleItem>(`/api/digests/schedules/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteDigestSchedule: (id: string) => request<void>(`/api/digests/schedules/${id}`, { method: 'DELETE' }),
+  runDigestSchedule: (id: string) =>
+    request<{ id: string; title: string; messageCount: number; pushStatus: string }>(
+      `/api/digests/schedules/${id}/run`,
+      { method: 'POST' }
+    ),
+
+  getApiTokens: () => request<ApiTokenItem[]>('/api/tokens'),
+  createApiToken: (name: string) =>
+    request<ApiTokenItem & { token: string }>('/api/tokens', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  revokeApiToken: (id: string) => request<void>(`/api/tokens/${id}`, { method: 'DELETE' }),
+
+  getSenders: (params: {
+    q?: string;
+    sort?: 'count' | 'size' | 'recent' | 'unread';
+    onlyNewsletters?: boolean;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set('q', params.q);
+    if (params.sort) qs.set('sort', params.sort);
+    if (params.onlyNewsletters) qs.set('onlyNewsletters', 'true');
+    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.offset) qs.set('offset', String(params.offset));
+    return request<SenderListResponse>(`/api/senders?${qs.toString()}`);
+  },
+  unsubscribeSender: (fromAddress: string) =>
+    request<UnsubscribeResult>('/api/senders/unsubscribe', {
+      method: 'POST',
+      body: JSON.stringify({ fromAddress }),
+    }),
+  senderBulkAction: (fromAddress: string, action: 'archive_all' | 'mark_read_all' | 'trash_all') =>
+    request<{ updatedMessages: number; updatedThreads: number }>('/api/senders/bulk-action', {
+      method: 'POST',
+      body: JSON.stringify({ fromAddress, action }),
     }),
 
   getAttachmentText: (messageId: string, partIndex: number) =>

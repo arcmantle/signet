@@ -60,6 +60,7 @@ export interface ThreadSummary {
   isStarred: boolean;
   isArchived: boolean;
   isTrashed: boolean;
+  snoozedUntil?: string | null;
   aiCategory: string | null;
   aiPriority: number | null;
   aiSummary: string | null;
@@ -71,6 +72,7 @@ export interface ThreadListResponse {
   total: number;
   limit: number;
   offset: number;
+  hasMore?: boolean;
   items: ThreadSummary[];
 }
 
@@ -134,6 +136,7 @@ export interface ThreadDetail {
   isStarred: boolean;
   isArchived: boolean;
   isTrashed: boolean;
+  snoozedUntil?: string | null;
   aiCategory: string | null;
   aiPriority: number | null;
   aiSummary: string | null;
@@ -147,6 +150,7 @@ export interface ArchiveStats {
   totalEmlBytes: number;
   totalAccounts: number;
   pendingJobs: number;
+  draftCount?: number;
 }
 
 export interface CreateGmailAccountPayload {
@@ -160,6 +164,12 @@ export interface CreateGmailAccountPayload {
   initialSyncDays?: number;
 }
 
+export interface OutboundAttachmentPayload {
+  fileName: string;
+  contentType: string;
+  base64Data: string;
+}
+
 export interface SendMessagePayload {
   accountId: string;
   to: string[];
@@ -170,6 +180,91 @@ export interface SendMessagePayload {
   bodyHtml?: string;
   replyToMessageId?: string;
   draftId?: string;
+  attachments?: OutboundAttachmentPayload[];
+}
+
+export interface DraftItem {
+  id: string;
+  accountId: string;
+  accountEmail?: string;
+  replyToMessageId: string | null;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  bodyText: string;
+  bodyHtml: string;
+  source: string;
+  updatedAt: string;
+}
+
+export interface BulkThreadActionPayload {
+  threadIds: string[];
+  isRead?: boolean;
+  isArchived?: boolean;
+  isStarred?: boolean;
+  isTrashed?: boolean;
+  snoozedUntil?: string | null;
+  clearSnooze?: boolean;
+  addTagId?: string | null;
+  removeTagId?: string | null;
+}
+
+export interface DigestScheduleItem {
+  id: string;
+  name: string;
+  digestType: 'daily_briefing' | 'newsletter_rollup' | 'action_items';
+  windowHours: number;
+  intervalHours: number;
+  webhookUrl: string;
+  webhookFormat: 'generic' | 'discord' | 'ntfy';
+  enabled: boolean;
+  nextRunAt: string;
+  lastRunAt: string | null;
+  lastStatus: string | null;
+  createdAt: string;
+}
+
+export interface ApiTokenItem {
+  id: string;
+  name: string;
+  tokenPrefix: string;
+  scopes: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  token?: string;
+}
+
+export interface SenderSummary {
+  fromAddress: string;
+  fromName: string;
+  domain: string;
+  messageCount: number;
+  unreadCount: number;
+  totalSizeBytes: number;
+  lastSentAt: string;
+  hasUnsubscribe: boolean;
+  unsubscribeUrl: string | null;
+  unsubscribeMailto: string | null;
+  supportsOneClickPost: boolean;
+  isImageTrusted: boolean;
+}
+
+export interface SenderListResponse {
+  total: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+  items: SenderSummary[];
+}
+
+export interface UnsubscribeResult {
+  executed: boolean;
+  method: 'one_click_post' | 'manual_link' | 'mailto';
+  statusCode?: number;
+  url?: string | null;
+  mailto?: string | null;
+  message: string;
 }
 
 export interface SignetLiveEvent {

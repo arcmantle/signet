@@ -21,6 +21,7 @@ public sealed class EmailThread
     public bool IsStarred { get; set; }
     public bool IsArchived { get; set; }
     public bool IsTrashed { get; set; }
+    public DateTimeOffset? SnoozedUntil { get; set; }
 
     // AI rollup fields (populated in Phase 2, nullable in Phase 1)
     public string? AiCategory { get; set; }

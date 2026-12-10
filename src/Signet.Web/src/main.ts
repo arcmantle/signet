@@ -15,6 +15,8 @@ import './components/signet-sidebar';
 import './components/signet-thread-list';
 import './components/signet-thread-view';
 import './components/signet-composer';
+import './components/signet-drafts';
+import './components/signet-senders';
 import './components/signet-settings';
 import './components/signet-user-settings';
 import './components/signet-ai-settings';

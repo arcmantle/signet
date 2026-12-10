@@ -17,6 +17,8 @@ export class SignetThreadView extends LitElement {
   @state() private showRemoteImagesMap: Record<string, boolean> = {};
   @state() private plainTextModeMap: Record<string, boolean> = {};
   @state() private showTagPicker = false;
+  @state() private showSnoozePicker = false;
+  @state() private customSnoozeLocal = '';
 
   static styles = [shadowReset, css`
     :host {
@@ -408,6 +410,21 @@ export class SignetThreadView extends LitElement {
     }
   }
 
+  private computeSnoozePreset(kind: 'later' | 'tomorrow' | 'nextweek'): string {
+    const d = new Date();
+    if (kind === 'later') {
+      d.setHours(d.getHours() + 3);
+    } else if (kind === 'tomorrow') {
+      d.setDate(d.getDate() + 1);
+      d.setHours(9, 0, 0, 0);
+    } else {
+      const daysUntilMon = ((8 - d.getDay()) % 7) || 7;
+      d.setDate(d.getDate() + daysUntilMon);
+      d.setHours(9, 0, 0, 0);
+    }
+    return d.toISOString();
+  }
+
   private extractDomain(address: string): string {
     const clean = (address || '').trim().toLowerCase();
     const idx = clean.lastIndexOf('@');
@@ -459,9 +476,21 @@ export class SignetThreadView extends LitElement {
           <div class="actions">
             <button
               class="btn primary"
-              @click=${() => this.emit('reply', { thread: t, message: latestMessage })}
+              @click=${() => this.emit('reply', { thread: t, message: latestMessage, mode: 'reply' })}
             >
               ↩ Reply
+            </button>
+            <button
+              class="btn"
+              @click=${() => this.emit('reply', { thread: t, message: latestMessage, mode: 'reply-all' })}
+            >
+              ↩↩ Reply All
+            </button>
+            <button
+              class="btn"
+              @click=${() => this.emit('reply', { thread: t, message: latestMessage, mode: 'forward' })}
+            >
+              ↪ Forward
             </button>
             <button
               class="btn"
@@ -475,6 +504,15 @@ export class SignetThreadView extends LitElement {
               @click=${() => this.emit('thread-state', { threadId: t.id, isArchived: !t.isArchived })}
             >
               ${t.isArchived ? 'Move to Inbox' : 'Archive'}
+            </button>
+            <button
+              class="btn"
+              @click=${() => {
+                this.showSnoozePicker = !this.showSnoozePicker;
+                this.showTagPicker = false;
+              }}
+            >
+              ${t.snoozedUntil ? '⏰ Snoozed' : '⏰ Snooze'}
             </button>
             <button
               class="btn"
@@ -501,10 +539,85 @@ export class SignetThreadView extends LitElement {
             >
               ${this.triaging ? '✨ Running…' : '✨ AI Triage'}
             </button>
-            <button class="btn" @click=${() => (this.showTagPicker = !this.showTagPicker)}>
+            <button
+              class="btn"
+              @click=${() => {
+                this.showTagPicker = !this.showTagPicker;
+                this.showSnoozePicker = false;
+              }}
+            >
               🏷 Tags
             </button>
             <signet-help-trigger topic="inbox"></signet-help-trigger>
+            ${this.showSnoozePicker
+              ? html`
+                  <div class="tag-popover" style="min-width:230px">
+                    <button
+                      class="tag-option"
+                      @click=${() => {
+                        this.emit('snooze-thread', { threadId: t.id, until: this.computeSnoozePreset('later') });
+                        this.showSnoozePicker = false;
+                      }}
+                    >
+                      <span>🌤 Later today (+3h)</span>
+                    </button>
+                    <button
+                      class="tag-option"
+                      @click=${() => {
+                        this.emit('snooze-thread', { threadId: t.id, until: this.computeSnoozePreset('tomorrow') });
+                        this.showSnoozePicker = false;
+                      }}
+                    >
+                      <span>☀ Tomorrow 9:00 AM</span>
+                    </button>
+                    <button
+                      class="tag-option"
+                      @click=${() => {
+                        this.emit('snooze-thread', { threadId: t.id, until: this.computeSnoozePreset('nextweek') });
+                        this.showSnoozePicker = false;
+                      }}
+                    >
+                      <span>📅 Next Monday 9:00 AM</span>
+                    </button>
+                    <div style="border-top:1px solid var(--border-subtle);margin:4px 0;padding-top:6px;display:flex;flex-direction:column;gap:5px">
+                      <input
+                        type="datetime-local"
+                        style="width:100%;padding:5px;border-radius:4px;border:1px solid var(--border-strong);background:var(--bg-canvas);color:var(--text-primary);font-size:11px"
+                        .value=${this.customSnoozeLocal}
+                        @input=${(e: InputEvent) => (this.customSnoozeLocal = (e.target as HTMLInputElement).value)}
+                      />
+                      <button
+                        class="btn primary"
+                        ?disabled=${!this.customSnoozeLocal}
+                        @click=${() => {
+                          if (!this.customSnoozeLocal) return;
+                          this.emit('snooze-thread', {
+                            threadId: t.id,
+                            until: new Date(this.customSnoozeLocal).toISOString(),
+                          });
+                          this.showSnoozePicker = false;
+                        }}
+                      >
+                        Set Custom Snooze
+                      </button>
+                    </div>
+                    ${t.snoozedUntil
+                      ? html`
+                          <button
+                            class="tag-option"
+                            style="color:#fca5a5"
+                            @click=${() => {
+                              this.emit('snooze-thread', { threadId: t.id, until: null });
+                              this.showSnoozePicker = false;
+                            }}
+                          >
+                            <span>✕ Unsnooze (Return to Inbox)</span>
+                          </button>
+                        `
+                      : null}
+                  </div>
+                `
+              : null}
             ${this.showTagPicker
               ? html`
                   <div class="tag-popover">
@@ -597,9 +710,21 @@ export class SignetThreadView extends LitElement {
                   </a>
                   <button
                     class="mini-link"
-                    @click=${() => this.emit('reply', { thread: t, message: m })}
+                    @click=${() => this.emit('reply', { thread: t, message: m, mode: 'reply' })}
                   >
                     Reply
+                  </button>
+                  <button
+                    class="mini-link"
+                    @click=${() => this.emit('reply', { thread: t, message: m, mode: 'reply-all' })}
+                  >
+                    Reply All
+                  </button>
+                  <button
+                    class="mini-link"
+                    @click=${() => this.emit('reply', { thread: t, message: m, mode: 'forward' })}
+                  >
+                    Forward
                   </button>
                 </div>
               </div>

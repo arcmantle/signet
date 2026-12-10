@@ -6,6 +6,8 @@ import type {
   AiDraftReplyResult,
   ArchiveStats,
   AttachmentItem,
+  BulkThreadActionPayload,
+  DraftItem,
   MessageDetail,
   SavedViewItem,
   TagItem,
@@ -24,7 +26,7 @@ import type { SignetThreadList } from './signet-thread-list';
 export class SignetApp extends LitElement {
   @state() private authChecked = false;
   @state() private authenticated = false;
-  @state() private activeSection: 'mail' | 'rules' | 'ai' | 'insights' | 'themes' | 'accounts' | 'settings' = 'mail';
+  @state() private activeSection: 'mail' | 'drafts' | 'senders' | 'rules' | 'ai' | 'insights' | 'themes' | 'accounts' | 'settings' = 'mail';
   @state() private sidebarOpenMobile = false;
   @state() private triagingThread = false;
   @state() private draftingReply = false;
@@ -40,19 +42,25 @@ export class SignetApp extends LitElement {
   @state() private activeView = 'inbox';
   @state() private activeTag = '';
   @state() private activeAccountId = '';
+  @state() private activeSender = '';
   @state() private searchQuery = '';
 
   @state() private threads: ThreadSummary[] = [];
   @state() private threadsTotal = 0;
+  @state() private threadsHasMore = false;
   @state() private loadingThreads = false;
+  @state() private loadingMoreThreads = false;
 
   @state() private selectedThreadId = '';
   @state() private selectedThread: ThreadDetail | null = null;
   @state() private loadingThread = false;
 
   @state() private composerOpen = false;
+  @state() private composeMode: 'new' | 'reply' | 'reply-all' | 'forward' = 'new';
   @state() private replyTarget: MessageDetail | null = null;
   @state() private aiDraftReply: AiDraftReplyResult | null = null;
+  @state() private editingDraft: DraftItem | null = null;
+  @state() private composeInitialTo = '';
   @state() private chatDrawerOpen = false;
   @state() private helpDrawerOpen = false;
   @state() private helpTopicId = '';
@@ -64,6 +72,45 @@ export class SignetApp extends LitElement {
   private readonly router = new SignetRouter(
     this,
     [
+      {
+        name: 'drafts',
+        pattern: '/drafts',
+        title: 'Drafts · Signet',
+        render: () => html`
+          <signet-drafts
+            @back-to-mail=${() => this.navigateToMail()}
+            @compose=${() => this.openComposer({ mode: 'new' })}
+            @open-draft=${(e: CustomEvent<{ draft: DraftItem }>) =>
+              this.openComposer({ mode: 'new', draft: e.detail.draft })}
+            @draft-changed=${() => void this.loadMeta()}
+          ></signet-drafts>
+        `,
+      },
+      {
+        name: 'senders',
+        pattern: '/senders',
+        title: 'Senders & Lists · Signet',
+        render: () => html`
+          <signet-senders
+            @back-to-mail=${() => this.navigateToMail()}
+            @filter-sender=${(e: CustomEvent<{ sender: string }>) => {
+              const qs = new URLSearchParams();
+              if (this.activeAccountId) qs.set('account', this.activeAccountId);
+              qs.set('sender', e.detail.sender);
+              this.router.goto(`/mail/all?${qs.toString()}`);
+            }}
+            @compose-to=${(e: CustomEvent<{ to: string }>) =>
+              this.openComposer({ mode: 'new', initialTo: e.detail.to })}
+            @settings-updated=${(e: CustomEvent<UserSettings>) => {
+              this.userSettings = e.detail;
+            }}
+            @data-changed=${async () => {
+              await this.loadMeta();
+              await this.loadThreads();
+            }}
+          ></signet-senders>
+        `,
+      },
       {
         name: 'settings',
         pattern: '/settings',
@@ -347,24 +394,54 @@ export class SignetApp extends LitElement {
     this.helpDrawerOpen = true;
   };
 
-  private buildAccountQuery(): string {
-    return this.activeAccountId ? `?account=${encodeURIComponent(this.activeAccountId)}` : '';
+  private buildMailQuery(includeSender = true): string {
+    const qs = new URLSearchParams();
+    if (this.activeAccountId) qs.set('account', this.activeAccountId);
+    if (includeSender && this.activeSender) qs.set('sender', this.activeSender);
+    const s = qs.toString();
+    return s ? `?${s}` : '';
   }
 
-  private navigateToMail(view?: string) {
+  private openComposer(opts: {
+    mode?: 'new' | 'reply' | 'reply-all' | 'forward';
+    replyTo?: MessageDetail | null;
+    aiDraft?: AiDraftReplyResult | null;
+    draft?: DraftItem | null;
+    initialTo?: string;
+  }) {
+    this.sidebarOpenMobile = false;
+    this.composeMode = opts.mode ?? 'new';
+    this.replyTarget = opts.replyTo ?? null;
+    this.aiDraftReply = opts.aiDraft ?? null;
+    this.editingDraft = opts.draft ?? null;
+    this.composeInitialTo = opts.initialTo ?? '';
+    this.composerOpen = true;
+  }
+
+  private closeComposer() {
+    this.composerOpen = false;
+    this.composeMode = 'new';
+    this.replyTarget = null;
+    this.aiDraftReply = null;
+    this.editingDraft = null;
+    this.composeInitialTo = '';
+  }
+
+  private navigateToMail(view?: string, clearSender = false) {
     const targetView = view ?? (this.activeView || 'inbox');
-    this.router.goto(`/mail/${encodeURIComponent(targetView)}${this.buildAccountQuery()}`);
+    if (clearSender) this.activeSender = '';
+    this.router.goto(`/mail/${encodeURIComponent(targetView)}${this.buildMailQuery(!clearSender)}`);
   }
 
   private navigateToTag(tag: string) {
-    this.router.goto(`/tag/${encodeURIComponent(tag)}${this.buildAccountQuery()}`);
+    this.router.goto(`/tag/${encodeURIComponent(tag)}${this.buildMailQuery(false)}`);
   }
 
   private navigateToThread(threadId: string) {
     const base = this.activeTag
       ? `/tag/${encodeURIComponent(this.activeTag)}`
       : `/mail/${encodeURIComponent(this.activeView || 'inbox')}`;
-    this.router.goto(`${base}/thread/${encodeURIComponent(threadId)}${this.buildAccountQuery()}`);
+    this.router.goto(`${base}/thread/${encodeURIComponent(threadId)}${this.buildMailQuery(true)}`);
   }
 
   private syncStateFromRoute(active: ActiveRoute) {
@@ -372,16 +449,25 @@ export class SignetApp extends LitElement {
     const prevView = this.activeView;
     const prevTag = this.activeTag;
     const prevAccount = this.activeAccountId;
+    const prevSender = this.activeSender;
     const prevThread = this.selectedThreadId;
 
     this.sidebarOpenMobile = false;
 
     const queryAccount = match.query.get('account') ?? '';
+    const querySender = match.query.get('sender') ?? '';
     if (route.name === 'mail' || route.name === 'mail-thread' || route.name === 'tag' || route.name === 'tag-thread') {
       this.activeAccountId = queryAccount;
+      this.activeSender = querySender;
     }
 
     switch (route.name) {
+      case 'drafts':
+        this.activeSection = 'drafts';
+        return;
+      case 'senders':
+        this.activeSection = 'senders';
+        return;
       case 'accounts':
         this.activeSection = 'accounts';
         return;
@@ -423,7 +509,8 @@ export class SignetApp extends LitElement {
     const listChanged =
       prevView !== this.activeView ||
       prevTag !== this.activeTag ||
-      prevAccount !== this.activeAccountId;
+      prevAccount !== this.activeAccountId ||
+      prevSender !== this.activeSender;
 
     if (listChanged) {
       void this.loadThreads();
@@ -518,20 +605,57 @@ export class SignetApp extends LitElement {
     this.stats = stats;
   }
 
-  private async loadThreads() {
-    this.loadingThreads = true;
+  private async loadThreads(append = false) {
+    if (append) {
+      if (this.loadingMoreThreads || !this.threadsHasMore) return;
+      this.loadingMoreThreads = true;
+    } else {
+      this.loadingThreads = true;
+    }
     try {
+      const offset = append ? this.threads.length : 0;
       const res = await api.getThreads({
         view: this.activeTag ? 'all' : this.activeView,
         tag: this.activeTag || undefined,
         accountId: this.activeAccountId || undefined,
+        sender: this.activeSender || undefined,
         q: this.searchQuery || undefined,
         limit: 75,
+        offset,
       });
-      this.threads = res.items;
+      this.threads = append ? [...this.threads, ...res.items] : res.items;
       this.threadsTotal = res.total;
+      this.threadsHasMore = Boolean(res.hasMore ?? offset + res.items.length < res.total);
     } finally {
       this.loadingThreads = false;
+      this.loadingMoreThreads = false;
+    }
+  }
+
+  private async handleBulkAction(e: CustomEvent<BulkThreadActionPayload>) {
+    await api.bulkThreadAction(e.detail);
+    await Promise.all([this.loadThreads(), this.loadMeta()]);
+    if (this.selectedThreadId && e.detail.threadIds.includes(this.selectedThreadId)) {
+      if (e.detail.isArchived || e.detail.isTrashed || e.detail.snoozedUntil) {
+        this.selectedThread = null;
+        if (this.activeTag) this.navigateToTag(this.activeTag);
+        else this.navigateToMail(this.activeView);
+      } else {
+        await this.openThread(this.selectedThreadId, false);
+      }
+    }
+  }
+
+  private async handleSnoozeThread(e: CustomEvent<{ threadId: string; until: string | null }>) {
+    await api.snoozeThread(e.detail.threadId, e.detail.until);
+    await Promise.all([this.loadThreads(), this.loadMeta()]);
+    if (this.selectedThreadId === e.detail.threadId) {
+      if (e.detail.until && this.activeView === 'inbox') {
+        this.selectedThread = null;
+        this.navigateToMail(this.activeView);
+      } else {
+        await this.openThread(e.detail.threadId, false);
+      }
     }
   }
 
@@ -602,9 +726,7 @@ export class SignetApp extends LitElement {
     this.draftingReply = true;
     try {
       const draft = await api.draftAiReply(msg.id, guidance);
-      this.replyTarget = msg;
-      this.aiDraftReply = draft;
-      this.composerOpen = true;
+      this.openComposer({ mode: 'reply', replyTo: msg, aiDraft: draft });
     } catch (err) {
       window.alert((err as Error).message);
     } finally {
@@ -644,9 +766,7 @@ export class SignetApp extends LitElement {
         return;
       }
       if (this.composerOpen) {
-        this.composerOpen = false;
-        this.replyTarget = null;
-        this.aiDraftReply = null;
+        this.closeComposer();
         return;
       }
       if (this.chatDrawerOpen) {
@@ -683,9 +803,7 @@ export class SignetApp extends LitElement {
       this.chatDrawerOpen = !this.chatDrawerOpen;
     } else if (e.key === 'c') {
       e.preventDefault();
-      this.replyTarget = null;
-      this.aiDraftReply = null;
-      this.composerOpen = true;
+      this.openComposer({ mode: 'new' });
     } else if (e.key === 'j' || e.key === 'k') {
       if (this.threads.length === 0) return;
       const idx = this.threads.findIndex((t) => t.id === this.selectedThreadId);
@@ -710,9 +828,10 @@ export class SignetApp extends LitElement {
       );
     } else if (e.key === 'r' && this.selectedThread && this.selectedThread.messages.length > 0) {
       e.preventDefault();
-      this.replyTarget = this.selectedThread.messages[this.selectedThread.messages.length - 1];
-      this.aiDraftReply = null;
-      this.composerOpen = true;
+      this.openComposer({
+        mode: 'reply',
+        replyTo: this.selectedThread.messages[this.selectedThread.messages.length - 1],
+      });
     }
   };
 
@@ -743,15 +862,22 @@ export class SignetApp extends LitElement {
     return html`
       <signet-thread-list
         .threads=${this.threads}
+        .allTags=${this.tags}
         .total=${this.threadsTotal}
         .selectedThreadId=${this.selectedThreadId}
         .searchQuery=${this.searchQuery}
+        .activeSender=${this.activeSender}
         .title=${this.currentListTitle()}
         .loading=${this.loadingThreads}
+        .loadingMore=${this.loadingMoreThreads}
+        .hasMore=${this.threadsHasMore}
         .showAiSummaries=${this.userSettings.showAiSummariesInList}
         ?compact=${this.userSettings.compactListDensity}
         @toggle-sidebar=${() => (this.sidebarOpenMobile = !this.sidebarOpenMobile)}
         @refresh=${this.handleRefresh}
+        @load-more=${() => void this.loadThreads(true)}
+        @bulk-action=${this.handleBulkAction}
+        @clear-sender-filter=${() => this.navigateToMail('inbox', true)}
         @search-change=${(e: CustomEvent<{ q: string }>) => {
           this.searchQuery = e.detail.q;
           void this.loadThreads();
@@ -768,6 +894,7 @@ export class SignetApp extends LitElement {
         .triaging=${this.triagingThread}
         .drafting=${this.draftingReply}
         @trust-sender-domain=${this.handleTrustSenderDomain}
+        @snooze-thread=${this.handleSnoozeThread}
         @close-thread=${() => {
           if (this.activeTag) {
             this.navigateToTag(this.activeTag);
@@ -782,10 +909,8 @@ export class SignetApp extends LitElement {
         @preview-attachment=${(e: CustomEvent<{ messageId: string; attachments: AttachmentItem[]; index: number }>) => {
           this.attachmentPreview = e.detail;
         }}
-        @reply=${(e: CustomEvent<{ message: MessageDetail }>) => {
-          this.replyTarget = e.detail.message;
-          this.aiDraftReply = null;
-          this.composerOpen = true;
+        @reply=${(e: CustomEvent<{ message: MessageDetail; mode?: 'reply' | 'reply-all' | 'forward' }>) => {
+          this.openComposer({ mode: e.detail.mode ?? 'reply', replyTo: e.detail.message });
         }}
       ></signet-thread-view>
     `;
@@ -841,14 +966,9 @@ export class SignetApp extends LitElement {
           .activeSection=${this.activeSection}
           .themeMode=${this.activeTheme?.baseMode ?? 'dark'}
           @toggle-theme-mode=${this.handleToggleThemeMode}
-          @compose=${() => {
-            this.sidebarOpenMobile = false;
-            this.replyTarget = null;
-            this.aiDraftReply = null;
-            this.composerOpen = true;
-          }}
+          @compose=${() => this.openComposer({ mode: 'new' })}
           @select-view=${(e: CustomEvent<{ view: string }>) => {
-            this.navigateToMail(e.detail.view);
+            this.navigateToMail(e.detail.view, true);
           }}
           @select-tag=${(e: CustomEvent<{ tag: string }>) => {
             this.navigateToTag(e.detail.tag);
@@ -866,8 +986,10 @@ export class SignetApp extends LitElement {
             this.chatDrawerOpen = true;
           }}
           @open-settings=${() => this.router.goto('/settings')}
-          @open-section=${(e: CustomEvent<{ section: 'mail' | 'rules' | 'ai' | 'insights' | 'themes' | 'accounts' | 'settings' }>) => {
+          @open-section=${(e: CustomEvent<{ section: 'mail' | 'drafts' | 'senders' | 'rules' | 'ai' | 'insights' | 'themes' | 'accounts' | 'settings' }>) => {
             const map: Record<string, string> = {
+              drafts: '/drafts',
+              senders: '/senders',
               rules: '/rules',
               ai: '/ai',
               insights: '/insights/records',
@@ -926,17 +1048,15 @@ export class SignetApp extends LitElement {
         ? html`
             <signet-composer
               .accounts=${this.accounts}
+              .composeMode=${this.composeMode}
               .replyTo=${this.replyTarget}
               .aiDraft=${this.aiDraftReply}
-              @close=${() => {
-                this.composerOpen = false;
-                this.replyTarget = null;
-                this.aiDraftReply = null;
-              }}
+              .initialDraft=${this.editingDraft}
+              .initialTo=${this.composeInitialTo}
+              @draft-changed=${() => void this.loadMeta()}
+              @close=${() => this.closeComposer()}
               @sent=${async (e: CustomEvent<{ threadId: string }>) => {
-                this.composerOpen = false;
-                this.replyTarget = null;
-                this.aiDraftReply = null;
+                this.closeComposer();
                 await Promise.all([this.loadMeta(), this.loadThreads()]);
                 if (e.detail?.threadId) {
                   this.navigateToThread(e.detail.threadId);

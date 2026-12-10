@@ -15,6 +15,19 @@ public static class ThreadEndpoints
         bool? IsStarred = null,
         bool? IsTrashed = null);
 
+    public sealed record SnoozeThreadRequest(DateTimeOffset? Until);
+
+    public sealed record BulkThreadActionRequest(
+        List<Guid> ThreadIds,
+        bool? IsRead = null,
+        bool? IsArchived = null,
+        bool? IsStarred = null,
+        bool? IsTrashed = null,
+        DateTimeOffset? SnoozedUntil = null,
+        bool ClearSnooze = false,
+        Guid? AddTagId = null,
+        Guid? RemoveTagId = null);
+
     public static void MapThreadEndpoints(this RouteGroupBuilder api)
     {
         var group = api.MapGroup("/threads");
@@ -25,12 +38,14 @@ public static class ThreadEndpoints
             string? tag,
             Guid? accountId,
             string? q,
+            string? sender,
             int limit = 50,
             int offset = 0,
             CancellationToken ct = default) =>
         {
             limit = Math.Clamp(limit, 1, 200);
             offset = Math.Max(0, offset);
+            var now = DateTimeOffset.UtcNow;
 
             IQueryable<EmailThread> query = db.Threads.AsNoTracking();
 
@@ -45,11 +60,18 @@ public static class ThreadEndpoints
                 query = query.Where(t => t.Messages.Any(m => m.MessageTags.Any(mt => mt.Tag.Slug == slug)));
             }
 
+            if (!string.IsNullOrWhiteSpace(sender))
+            {
+                var s = sender.Trim().ToLowerInvariant();
+                query = query.Where(t => t.Messages.Any(m => m.FromAddress.ToLower() == s));
+            }
+
             var viewSlug = (view ?? "inbox").Trim().ToLowerInvariant();
             query = viewSlug switch
             {
-                "inbox" => query.Where(t => !t.IsArchived && !t.IsTrashed),
+                "inbox" => query.Where(t => !t.IsArchived && !t.IsTrashed && (t.SnoozedUntil == null || t.SnoozedUntil <= now)),
                 "unread" => query.Where(t => t.UnreadCount > 0 && !t.IsTrashed),
+                "snoozed" => query.Where(t => !t.IsTrashed && t.SnoozedUntil != null && t.SnoozedUntil > now),
                 "starred" => query.Where(t => t.IsStarred && !t.IsTrashed),
                 "sent" => query.Where(t => !t.IsTrashed && t.Messages.Any(m => m.Direction == "outbound")),
                 "archive" => query.Where(t => t.IsArchived && !t.IsTrashed),
@@ -80,8 +102,11 @@ public static class ThreadEndpoints
 
             var total = await query.CountAsync(ct);
 
-            var rawThreads = await query
-                .OrderByDescending(t => t.LastMessageAt)
+            var orderedQuery = viewSlug == "snoozed"
+                ? query.OrderBy(t => t.SnoozedUntil)
+                : query.OrderByDescending(t => t.LastMessageAt);
+
+            var rawThreads = await orderedQuery
                 .Skip(offset)
                 .Take(limit)
                 .Select(t => new
@@ -98,6 +123,7 @@ public static class ThreadEndpoints
                     t.IsStarred,
                     t.IsArchived,
                     t.IsTrashed,
+                    t.SnoozedUntil,
                     t.AiCategory,
                     t.AiPriority,
                     t.AiSummary,
@@ -124,14 +150,16 @@ public static class ThreadEndpoints
                 t.IsStarred,
                 t.IsArchived,
                 t.IsTrashed,
+                t.SnoozedUntil,
                 t.AiCategory,
                 t.AiPriority,
                 t.AiSummary,
                 t.LastMessageAt,
                 t.Tags
-            });
+            }).ToList();
 
-            return Results.Ok(new { total, limit, offset, items });
+            var hasMore = offset + items.Count < total;
+            return Results.Ok(new { total, limit, offset, hasMore, items });
         });
 
         group.MapGet("/{id:guid}", async (Guid id, SignetDbContext db, CancellationToken ct) =>
@@ -193,6 +221,7 @@ public static class ThreadEndpoints
                 thread.IsStarred,
                 thread.IsArchived,
                 thread.IsTrashed,
+                thread.SnoozedUntil,
                 thread.AiCategory,
                 thread.AiPriority,
                 thread.AiSummary,
@@ -330,6 +359,102 @@ public static class ThreadEndpoints
             db.MessageTags.RemoveRange(links);
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
+        });
+
+        group.MapPost("/{id:guid}/snooze", async (
+            Guid id,
+            SnoozeThreadRequest req,
+            SignetDbContext db,
+            CancellationToken ct) =>
+        {
+            var thread = await db.Threads.FirstOrDefaultAsync(t => t.Id == id, ct);
+            if (thread is null) return Results.NotFound();
+
+            thread.SnoozedUntil = req.Until?.ToUniversalTime();
+            thread.UpdatedAt = DateTimeOffset.UtcNow;
+            if (req.Until is null)
+            {
+                // Unsnooze brings thread back into active Inbox
+                thread.IsArchived = false;
+                var msgs = await db.Messages.Where(m => m.ThreadId == id).ToListAsync(ct);
+                foreach (var m in msgs) m.IsArchived = false;
+            }
+
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { thread.Id, thread.SnoozedUntil });
+        });
+
+        group.MapPost("/bulk", async (
+            BulkThreadActionRequest req,
+            SignetDbContext db,
+            MessageIngestionService ingestion,
+            CancellationToken ct) =>
+        {
+            var ids = (req.ThreadIds ?? []).Distinct().Take(500).ToList();
+            if (ids.Count == 0)
+            {
+                return Results.BadRequest(new { error = "At least one threadId is required." });
+            }
+
+            var hasMsgMutation = req.IsRead.HasValue || req.IsArchived.HasValue || req.IsStarred.HasValue || req.IsTrashed.HasValue;
+            if (hasMsgMutation)
+            {
+                var messages = await db.Messages.Where(m => ids.Contains(m.ThreadId)).ToListAsync(ct);
+                foreach (var msg in messages)
+                {
+                    if (req.IsRead.HasValue) msg.IsRead = req.IsRead.Value;
+                    if (req.IsArchived.HasValue) msg.IsArchived = req.IsArchived.Value;
+                    if (req.IsStarred.HasValue) msg.IsStarred = req.IsStarred.Value;
+                    if (req.IsTrashed.HasValue) msg.IsTrashed = req.IsTrashed.Value;
+                }
+                await db.SaveChangesAsync(ct);
+                await ingestion.RefreshThreadRollupsBatchAsync(ids, ct);
+            }
+
+            if (req.SnoozedUntil.HasValue || req.ClearSnooze)
+            {
+                var threads = await db.Threads.Where(t => ids.Contains(t.Id)).ToListAsync(ct);
+                var now = DateTimeOffset.UtcNow;
+                foreach (var t in threads)
+                {
+                    t.SnoozedUntil = req.ClearSnooze ? null : req.SnoozedUntil?.ToUniversalTime();
+                    if (req.ClearSnooze) t.IsArchived = false;
+                    t.UpdatedAt = now;
+                }
+                await db.SaveChangesAsync(ct);
+            }
+
+            if (req.AddTagId is Guid addTagId && await db.Tags.AnyAsync(t => t.Id == addTagId, ct))
+            {
+                var messageIds = await db.Messages
+                    .AsNoTracking()
+                    .Where(m => ids.Contains(m.ThreadId))
+                    .Select(m => m.Id)
+                    .ToListAsync(ct);
+
+                var existing = await db.MessageTags
+                    .AsNoTracking()
+                    .Where(mt => mt.TagId == addTagId && messageIds.Contains(mt.MessageId))
+                    .Select(mt => mt.MessageId)
+                    .ToHashSetAsync(ct);
+
+                foreach (var mid in messageIds.Where(m => !existing.Contains(m)))
+                {
+                    db.MessageTags.Add(new MessageTag { MessageId = mid, TagId = addTagId, Source = "manual" });
+                }
+                await db.SaveChangesAsync(ct);
+            }
+
+            if (req.RemoveTagId is Guid removeTagId)
+            {
+                var links = await db.MessageTags
+                    .Where(mt => mt.TagId == removeTagId && ids.Contains(mt.Message.ThreadId))
+                    .ToListAsync(ct);
+                db.MessageTags.RemoveRange(links);
+                await db.SaveChangesAsync(ct);
+            }
+
+            return Results.Ok(new { updatedCount = ids.Count });
         });
     }
 

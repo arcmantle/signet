@@ -1,7 +1,7 @@
 import { LitElement, css, html } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { api } from '../api/client';
-import type { EmailDigestItem, ExtractedRecordItem } from '../api/types';
+import type { DigestScheduleItem, EmailDigestItem, ExtractedRecordItem } from '../api/types';
 import { shadowReset } from '../styles/shared';
 
 @customElement('signet-insights')
@@ -9,6 +9,12 @@ export class SignetInsights extends LitElement {
   @property({ type: String }) tab: 'records' | 'digests' = 'records';
   @state() private records: ExtractedRecordItem[] = [];
   @state() private digests: EmailDigestItem[] = [];
+  @state() private schedules: DigestScheduleItem[] = [];
+  @state() private schedName = 'Daily Morning Briefing';
+  @state() private schedType: 'daily_briefing' | 'newsletter_rollup' | 'action_items' = 'daily_briefing';
+  @state() private schedInterval = 24;
+  @state() private schedFormat: 'generic' | 'discord' | 'ntfy' = 'ntfy';
+  @state() private schedWebhookUrl = '';
   @state() private typeFilter = 'all';
   @state() private statusFilter = 'open';
   @state() private busy = false;
@@ -183,12 +189,66 @@ export class SignetInsights extends LitElement {
   }
 
   private async load() {
-    const [records, digests] = await Promise.all([
+    const [records, digests, schedules] = await Promise.all([
       api.getExtractedRecords(this.typeFilter, this.statusFilter),
       api.getDigests(),
+      api.getDigestSchedules().catch(() => []),
     ]);
     this.records = records;
     this.digests = digests;
+    this.schedules = schedules;
+  }
+
+  private async handleCreateSchedule(e: Event) {
+    e.preventDefault();
+    this.busy = true;
+    this.feedback = '';
+    try {
+      const created = await api.createDigestSchedule({
+        name: this.schedName.trim() || 'Scheduled Digest',
+        digestType: this.schedType,
+        windowHours: this.schedInterval,
+        intervalHours: this.schedInterval,
+        webhookUrl: this.schedWebhookUrl.trim(),
+        webhookFormat: this.schedFormat,
+        enabled: true,
+      });
+      this.schedules = [created, ...this.schedules];
+      this.schedWebhookUrl = '';
+      this.feedback = `Created recurring schedule "${created.name}".`;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async handleToggleSchedule(s: DigestScheduleItem) {
+    const updated = await api.updateDigestSchedule(s.id, {
+      name: s.name,
+      digestType: s.digestType,
+      windowHours: s.windowHours,
+      intervalHours: s.intervalHours,
+      webhookUrl: s.webhookUrl,
+      webhookFormat: s.webhookFormat,
+      enabled: !s.enabled,
+    });
+    this.schedules = this.schedules.map((x) => (x.id === s.id ? updated : x));
+  }
+
+  private async handleRunSchedule(s: DigestScheduleItem) {
+    this.busy = true;
+    this.feedback = '';
+    try {
+      const res = await api.runDigestSchedule(s.id);
+      this.feedback = `Ran "${s.name}": ${res.pushStatus}`;
+      await this.load();
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async handleDeleteSchedule(id: string) {
+    await api.deleteDigestSchedule(id);
+    this.schedules = this.schedules.filter((s) => s.id !== id);
   }
 
   private async queueBatchExtract() {
@@ -377,6 +437,115 @@ export class SignetInsights extends LitElement {
               </section>
             `
           : html`
+              <section class="card">
+                <div class="toolbar">
+                  <div>
+                    <strong>⏰ Scheduled Digests &amp; Push Notifications</strong>
+                    <div class="sub">Automatically synthesize daily/weekly digests and push them to Discord, ntfy, or any webhook.</div>
+                  </div>
+                  <signet-help-trigger topic="mcp-automation"></signet-help-trigger>
+                </div>
+
+                <form
+                  style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px;align-items:end"
+                  @submit=${this.handleCreateSchedule}
+                >
+                  <div>
+                    <div class="sub" style="margin-bottom:4px">Schedule Name</div>
+                    <input
+                      type="text"
+                      style="width:100%;padding:7px 10px;border-radius:var(--radius-md);border:1px solid var(--border-strong);background:var(--bg-canvas);color:var(--text-primary);font-size:12px"
+                      .value=${this.schedName}
+                      @input=${(e: InputEvent) => (this.schedName = (e.target as HTMLInputElement).value)}
+                    />
+                  </div>
+                  <div>
+                    <div class="sub" style="margin-bottom:4px">Digest Type</div>
+                    <signet-select
+                      compact
+                      .value=${this.schedType}
+                      .options=${[
+                        { value: 'daily_briefing', label: 'Daily Briefing' },
+                        { value: 'newsletter_rollup', label: 'Newsletter Rollup' },
+                        { value: 'action_items', label: 'Action Items' },
+                      ]}
+                      @change=${(e: CustomEvent<{ value: string }>) =>
+                        (this.schedType = e.detail.value as typeof this.schedType)}
+                    ></signet-select>
+                  </div>
+                  <div>
+                    <div class="sub" style="margin-bottom:4px">Cadence</div>
+                    <signet-select
+                      compact
+                      .value=${String(this.schedInterval)}
+                      .options=${[
+                        { value: '12', label: 'Every 12 hours' },
+                        { value: '24', label: 'Daily (24h)' },
+                        { value: '168', label: 'Weekly (7d)' },
+                      ]}
+                      @change=${(e: CustomEvent<{ value: string }>) => (this.schedInterval = Number(e.detail.value))}
+                    ></signet-select>
+                  </div>
+                  <div>
+                    <div class="sub" style="margin-bottom:4px">Push Format</div>
+                    <signet-select
+                      compact
+                      .value=${this.schedFormat}
+                      .options=${[
+                        { value: 'ntfy', label: 'ntfy (Phone/Desktop)' },
+                        { value: 'discord', label: 'Discord Webhook' },
+                        { value: 'generic', label: 'Generic JSON Webhook' },
+                      ]}
+                      @change=${(e: CustomEvent<{ value: string }>) =>
+                        (this.schedFormat = e.detail.value as typeof this.schedFormat)}
+                    ></signet-select>
+                  </div>
+                  <div style="grid-column:1 / -1;display:flex;gap:8px;flex-wrap:wrap">
+                    <input
+                      type="url"
+                      placeholder="Optional webhook URL (e.g. https://ntfy.sh/my-signet-topic or Discord webhook URL)"
+                      style="flex:1;min-width:240px;padding:7px 10px;border-radius:var(--radius-md);border:1px solid var(--border-strong);background:var(--bg-canvas);color:var(--text-primary);font-size:12px"
+                      .value=${this.schedWebhookUrl}
+                      @input=${(e: InputEvent) => (this.schedWebhookUrl = (e.target as HTMLInputElement).value)}
+                    />
+                    <button type="submit" class="btn primary" ?disabled=${this.busy}>+ Add Schedule</button>
+                  </div>
+                </form>
+
+                ${this.schedules.length > 0
+                  ? html`
+                      <div style="display:flex;flex-direction:column;gap:8px">
+                        ${this.schedules.map(
+                          (s) => html`
+                            <div
+                              style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:var(--radius-md);background:var(--bg-canvas);border:1px solid var(--border-subtle)"
+                            >
+                              <div>
+                                <strong>${s.name}</strong>
+                                <span class="pill" style="margin-left:6px">${s.intervalHours === 168 ? 'Weekly' : `Every ${s.intervalHours}h`}</span>
+                                <span class="pill" style="margin-left:4px">${s.webhookUrl ? s.webhookFormat : 'in-app only'}</span>
+                                <div class="sub" style="margin-top:3px">
+                                  Next run: ${new Date(s.nextRunAt).toLocaleString()}
+                                  ${s.lastStatus ? ` · Last: ${s.lastStatus}` : ''}
+                                </div>
+                              </div>
+                              <div style="display:flex;gap:6px">
+                                <button class="btn" ?disabled=${this.busy} @click=${() => this.handleRunSchedule(s)}>
+                                  ▶ Run &amp; Push Now
+                                </button>
+                                <button class="btn" @click=${() => this.handleToggleSchedule(s)}>
+                                  ${s.enabled ? 'Pause' : 'Enable'}
+                                </button>
+                                <button class="btn danger" @click=${() => this.handleDeleteSchedule(s.id)}>Delete</button>
+                              </div>
+                            </div>
+                          `
+                        )}
+                      </div>
+                    `
+                  : html`<div class="sub">No recurring digest schedules yet.</div>`}
+              </section>
+
               <section class="card">
                 <div class="toolbar">
                   <div class="sub">Collapse noisy newsletters or unread mail into one readable briefing.</div>

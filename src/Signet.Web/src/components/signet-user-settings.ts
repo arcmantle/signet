@@ -1,7 +1,7 @@
 import { LitElement, css, html } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { api } from '../api/client';
-import { DEFAULT_USER_SETTINGS, type UserSettings } from '../api/types';
+import { DEFAULT_USER_SETTINGS, type ApiTokenItem, type UserSettings } from '../api/types';
 import { shadowReset } from '../styles/shared';
 
 @customElement('signet-user-settings')
@@ -13,6 +13,9 @@ export class SignetUserSettings extends LitElement {
   @state() private saving = false;
   @state() private feedback = '';
   @state() private isError = false;
+  @state() private tokens: ApiTokenItem[] = [];
+  @state() private newTokenName = 'External AI Agent (MCP)';
+  @state() private newlyCreatedToken = '';
 
   static styles = [
     shadowReset,
@@ -210,6 +213,54 @@ export class SignetUserSettings extends LitElement {
       }
     `,
   ];
+
+  connectedCallback() {
+    super.connectedCallback();
+    void this.loadTokens();
+  }
+
+  private async loadTokens() {
+    try {
+      this.tokens = await api.getApiTokens();
+    } catch {
+      this.tokens = [];
+    }
+  }
+
+  private async handleCreateToken(e: Event) {
+    e.preventDefault();
+    this.saving = true;
+    this.feedback = '';
+    this.isError = false;
+    try {
+      const created = await api.createApiToken(this.newTokenName.trim() || 'MCP Agent Token');
+      this.newlyCreatedToken = created.token;
+      this.tokens = [created, ...this.tokens];
+      this.feedback = 'Personal API token created — copy it now (it will only be shown once).';
+    } catch (err) {
+      this.feedback = (err as Error).message;
+      this.isError = true;
+    } finally {
+      this.saving = false;
+    }
+  }
+
+  private async handleRevokeToken(id: string) {
+    await api.revokeApiToken(id);
+    this.tokens = this.tokens.filter((t) => t.id !== id);
+    this.feedback = 'API token revoked.';
+    this.isError = false;
+  }
+
+  private async copyText(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      this.feedback = `${label} copied to clipboard.`;
+      this.isError = false;
+    } catch {
+      this.feedback = 'Could not copy automatically — select and copy manually.';
+    }
+  }
 
   protected willUpdate(changed: Map<string, unknown>) {
     if (changed.has('settings') && this.settings) {
@@ -432,6 +483,121 @@ export class SignetUserSettings extends LitElement {
               />
               <span>${s.keyboardShortcutsEnabled ? 'Enabled' : 'Disabled'}</span>
             </label>
+          </div>
+        </section>
+
+        <section class="card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px">
+            <h2 style="margin:0">🤖 Personal API Tokens &amp; Built-in MCP Server</h2>
+            <signet-help-trigger topic="mcp-automation"></signet-help-trigger>
+          </div>
+          <p class="sub">
+            Connect external AI agents (Claude, Cursor, Antigravity, scripts) to Signet's MCP endpoint at
+            <code>${window.location.origin}/mcp</code>. Tokens are strictly <strong>read, search &amp; draft only</strong> — agents can never send emails or delete data.
+          </p>
+
+          <form class="domain-add" @submit=${this.handleCreateToken}>
+            <input
+              type="text"
+              placeholder="Token label (e.g. Claude Desktop MCP)"
+              .value=${this.newTokenName}
+              @input=${(e: InputEvent) => (this.newTokenName = (e.target as HTMLInputElement).value)}
+            />
+            <button class="btn primary" type="submit" ?disabled=${this.saving}>+ Generate Token</button>
+          </form>
+
+          ${this.newlyCreatedToken
+            ? html`
+                <div class="domain-box" style="border-color:var(--accent)">
+                  <div class="setting-title">New Token (Copy Now — Shown Once)</div>
+                  <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
+                    <code style="flex:1;word-break:break-all;font-size:12px">${this.newlyCreatedToken}</code>
+                    <button
+                      type="button"
+                      class="btn primary"
+                      @click=${() => void this.copyText(this.newlyCreatedToken, 'API token')}
+                    >
+                      Copy Token
+                    </button>
+                  </div>
+                </div>
+              `
+            : null}
+
+          ${this.tokens.length > 0
+            ? html`
+                <div style="margin-top:12px;display:flex;flex-direction:column;gap:8px">
+                  ${this.tokens.map(
+                    (t) => html`
+                      <div
+                        style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-radius:var(--radius-md);background:var(--bg-canvas);border:1px solid var(--border-subtle)"
+                      >
+                        <div>
+                          <strong>${t.name}</strong>
+                          <code style="margin-left:8px;font-size:11px;color:var(--text-muted)">${t.tokenPrefix}…</code>
+                          <div class="setting-desc">
+                            Scopes: ${t.scopes} · Created ${new Date(t.createdAt).toLocaleDateString()}
+                            ${t.lastUsedAt ? ` · Last used ${new Date(t.lastUsedAt).toLocaleString()}` : ' · Never used'}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          class="btn"
+                          style="color:#fca5a5"
+                          @click=${() => void this.handleRevokeToken(t.id)}
+                        >
+                          Revoke
+                        </button>
+                      </div>
+                    `
+                  )}
+                </div>
+              `
+            : html`<div class="setting-desc" style="margin-top:10px">No active API tokens yet.</div>`}
+
+          <div class="domain-box" style="margin-top:14px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <div class="setting-title">MCP Client Config Snippet</div>
+              <button
+                type="button"
+                class="btn"
+                style="padding:4px 9px;font-size:11px"
+                @click=${() =>
+                  void this.copyText(
+                    JSON.stringify(
+                      {
+                        mcpServers: {
+                          signet: {
+                            url: `${window.location.origin}/mcp`,
+                            headers: {
+                              Authorization: `Bearer ${this.newlyCreatedToken || 'YOUR_SIGNET_TOKEN'}`,
+                            },
+                          },
+                        },
+                      },
+                      null,
+                      2
+                    ),
+                    'MCP JSON config'
+                  )}
+              >
+                Copy JSON
+              </button>
+            </div>
+            <pre style="margin:8px 0 0;font-size:11px;font-family:var(--font-mono);color:var(--text-secondary);overflow-x:auto">${JSON.stringify(
+              {
+                mcpServers: {
+                  signet: {
+                    url: `${window.location.origin}/mcp`,
+                    headers: {
+                      Authorization: `Bearer ${this.newlyCreatedToken || 'YOUR_SIGNET_TOKEN'}`,
+                    },
+                  },
+                },
+              },
+              null,
+              2
+            )}</pre>
           </div>
         </section>
 
