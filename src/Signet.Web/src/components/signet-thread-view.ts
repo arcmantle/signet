@@ -21,6 +21,17 @@ export class SignetThreadView extends LitElement {
   @state() private showSnoozePicker = false;
   @state() private customSnoozeLocal = '';
 
+  // True A/B double-buffered panes: incoming threads render & size iframes invisibly before atomic swap
+  @state() private slots: [ThreadDetail | null, ThreadDetail | null] = [null, null];
+  @state() private activeSlot: 0 | 1 = 0;
+  @state() private isStaging = false;
+
+  private swapToken = 0;
+  private stagingSlotIndex: 0 | 1 | null = null;
+  private stagingExpectedIframes = 0;
+  private stagingReadyIds = new Set<string>();
+  private stagingFallbackTimer: number | null = null;
+
   static styles = [shadowReset, css`
     :host {
       display: flex;
@@ -46,6 +57,31 @@ export class SignetThreadView extends LitElement {
     @keyframes signet-shimmer {
       0% { background-position: 200% 0; }
       100% { background-position: -200% 0; }
+    }
+    .stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .pane {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+      background: var(--bg-canvas);
+    }
+    .pane.active {
+      z-index: 2;
+      visibility: visible;
+      pointer-events: auto;
+    }
+    .pane.staging {
+      z-index: 1;
+      visibility: hidden;
+      pointer-events: none;
     }
     .empty {
       flex: 1;
@@ -348,16 +384,104 @@ export class SignetThreadView extends LitElement {
 
   private iframeObservers = new WeakMap<HTMLIFrameElement, ResizeObserver>();
 
-  protected updated(changed: Map<string, unknown>) {
-    if (changed.has('thread')) {
-      const prev = changed.get('thread') as ThreadDetail | null | undefined;
-      if (prev?.id !== this.thread?.id) {
-        this.showTagPicker = false;
-        this.showSnoozePicker = false;
-        const container = this.renderRoot.querySelector<HTMLElement>('.messages');
-        if (container) container.scrollTop = 0;
-      }
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    this.clearStagingTimer();
+  }
+
+  private clearStagingTimer() {
+    if (this.stagingFallbackTimer !== null) {
+      window.clearTimeout(this.stagingFallbackTimer);
+      this.stagingFallbackTimer = null;
     }
+  }
+
+  private countHtmlIframes(t: ThreadDetail): number {
+    let count = 0;
+    for (const m of t.messages) {
+      const hasHtml = Boolean(m.bodyHtmlSanitized && m.bodyHtmlSanitized.trim().length > 0);
+      const explicitPlain = this.plainTextModeMap[m.id];
+      const usePlain = !hasHtml
+        ? true
+        : explicitPlain !== undefined
+          ? explicitPlain
+          : this.userSettings.defaultBodyFormat === 'plain';
+      if (!usePlain) count++;
+    }
+    return count;
+  }
+
+  protected willUpdate(changed: Map<string, unknown>) {
+    if (!changed.has('thread')) return;
+
+    const incoming = this.thread;
+    const currentActive = this.slots[this.activeSlot];
+
+    if (!incoming) {
+      this.clearStagingTimer();
+      this.swapToken++;
+      this.stagingSlotIndex = null;
+      this.isStaging = false;
+      this.slots = [null, null];
+      return;
+    }
+
+    // Same thread refreshed in place (tags/star/trust update) -> update active slot directly, no swap
+    if (currentActive && currentActive.id === incoming.id) {
+      this.slots = this.activeSlot === 0 ? [incoming, this.slots[1]] : [this.slots[0], incoming];
+      return;
+    }
+
+    // New thread (either initial open or switching from Thread A -> Thread B):
+    // Stage it invisibly in the inactive slot until all HTML iframes load & measure exact height!
+    this.clearStagingTimer();
+    const token = ++this.swapToken;
+    const targetSlot: 0 | 1 = currentActive ? (this.activeSlot === 0 ? 1 : 0) : this.activeSlot;
+
+    this.stagingSlotIndex = targetSlot;
+    this.stagingExpectedIframes = this.countHtmlIframes(incoming);
+    this.stagingReadyIds.clear();
+    this.isStaging = true;
+    this.slots = targetSlot === 0 ? [incoming, this.slots[1]] : [this.slots[0], incoming];
+
+    if (this.stagingExpectedIframes === 0) {
+      void this.updateComplete.then(() => {
+        requestAnimationFrame(() => this.commitSwap(token));
+      });
+    } else {
+      // Safety timeout so slow external images never block switching past 450ms
+      this.stagingFallbackTimer = window.setTimeout(() => {
+        this.resizeAllInSlot(targetSlot);
+        this.commitSwap(token);
+      }, 450);
+    }
+  }
+
+  private resizeAllInSlot(slotIndex: 0 | 1) {
+    const pane = this.renderRoot.querySelector<HTMLElement>(`.pane[data-slot="${slotIndex}"]`);
+    if (!pane) return;
+    for (const iframe of Array.from(pane.querySelectorAll<HTMLIFrameElement>('iframe.html-frame'))) {
+      this.resizeIframe(iframe);
+    }
+  }
+
+  private commitSwap(token: number) {
+    if (token !== this.swapToken || this.stagingSlotIndex === null) return;
+    this.clearStagingTimer();
+
+    const nextSlot = this.stagingSlotIndex;
+    const pane = this.renderRoot.querySelector<HTMLElement>(`.pane[data-slot="${nextSlot}"] .messages`);
+    if (pane) pane.scrollTop = 0;
+
+    this.activeSlot = nextSlot;
+    this.stagingSlotIndex = null;
+    this.isStaging = false;
+    this.showTagPicker = false;
+    this.showSnoozePicker = false;
+
+    // Clear the old slot cleanly so we don't retain stale iframes
+    const nextThread = this.slots[nextSlot];
+    this.slots = nextSlot === 0 ? [nextThread, null] : [null, nextThread];
   }
 
   private buildIframeSrcDoc(msg: MessageDetail, loadImages: boolean): string {
@@ -409,7 +533,7 @@ export class SignetThreadView extends LitElement {
     }
   }
 
-  private handleIframeLoad(e: Event) {
+  private handleIframeLoad(e: Event, slotIndex: 0 | 1, msgId: string) {
     const iframe = e.target as HTMLIFrameElement;
     this.resizeIframe(iframe);
 
@@ -430,6 +554,18 @@ export class SignetThreadView extends LitElement {
       }
     } catch {
       // ignore cross-origin fallback
+    }
+
+    // If this iframe belongs to the currently staging slot, track readiness & swap once all iframes are painted!
+    if (this.stagingSlotIndex === slotIndex) {
+      this.stagingReadyIds.add(msgId);
+      if (this.stagingReadyIds.size >= this.stagingExpectedIframes) {
+        const token = this.swapToken;
+        // Two rAFs let the resized iframe height lay out and rasterize before becoming visible (zero flash!)
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => this.commitSwap(token));
+        });
+      }
     }
   }
 
@@ -454,17 +590,20 @@ export class SignetThreadView extends LitElement {
     return idx >= 0 ? clean.slice(idx + 1) : '';
   }
 
-  private threadTagIds(): Set<string> {
+  private threadTagIds(t: ThreadDetail): Set<string> {
     const set = new Set<string>();
-    if (!this.thread) return set;
-    for (const m of this.thread.messages) {
-      for (const t of m.tags) set.add(t.id);
+    for (const m of t.messages) {
+      for (const tag of m.tags) set.add(tag.id);
     }
     return set;
   }
 
   render() {
-    if (!this.thread) {
+    const hasAnySlot = Boolean(this.slots[0] || this.slots[1]);
+    const activeThread = this.slots[this.activeSlot];
+    const showEmpty = !hasAnySlot || (!activeThread && !this.isStaging);
+
+    if (showEmpty) {
       if (this.loading) {
         return html`<div class="empty"><div class="empty-inner">Loading conversation…</div></div>`;
       }
@@ -486,12 +625,29 @@ export class SignetThreadView extends LitElement {
       `;
     }
 
-    const t = this.thread;
-    const latestMessage = t.messages[t.messages.length - 1];
-    const activeTags = this.threadTagIds();
+    const showLoadingBar = this.loading || this.isStaging;
 
     return html`
-      ${this.loading ? html`<div class="loading-bar"></div>` : null}
+      ${showLoadingBar ? html`<div class="loading-bar"></div>` : null}
+      <div class="stage">
+        ${([0, 1] as const).map((slotIdx) => {
+          const slotThread = this.slots[slotIdx];
+          const isVisible = Boolean(slotThread) && slotIdx === this.activeSlot && this.stagingSlotIndex !== slotIdx;
+          return html`
+            <div class="pane ${isVisible ? 'active' : 'staging'}" data-slot=${slotIdx}>
+              ${slotThread ? this.renderThreadPane(slotThread, slotIdx) : null}
+            </div>
+          `;
+        })}
+      </div>
+    `;
+  }
+
+  private renderThreadPane(t: ThreadDetail, slotIdx: 0 | 1) {
+    const latestMessage = t.messages[t.messages.length - 1];
+    const activeTags = this.threadTagIds(t);
+
+    return html`
       <div class="header">
         <div class="header-top">
           <button class="back-btn" @click=${() => this.emit('close-thread')}>← Back</button>
@@ -798,7 +954,7 @@ export class SignetThreadView extends LitElement {
                         class="html-frame"
                         sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
                         .srcdoc=${this.buildIframeSrcDoc(m, loadRemote)}
-                        @load=${this.handleIframeLoad}
+                        @load=${(e: Event) => this.handleIframeLoad(e, slotIdx, m.id)}
                       ></iframe>
                     `}
               </div>
