@@ -169,6 +169,13 @@ app.UseStaticFiles(new StaticFileOptions
         {
             ctx.Context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
         }
+        else if (ctx.File.Name.Equals("canvas-worker.js", StringComparison.OrdinalIgnoreCase))
+        {
+            // Browser-enforced zero-network CSP for custom background canvas scripts
+            ctx.Context.Response.Headers.ContentSecurityPolicy =
+                "default-src 'none'; script-src 'self' blob:; connect-src 'none'; img-src 'none'; media-src 'none'; font-src 'none'; frame-src 'none';";
+            ctx.Context.Response.Headers.CacheControl = "no-cache";
+        }
     }
 });
 app.MapFallbackToFile("index.html");
