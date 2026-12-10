@@ -161,7 +161,16 @@ api.MapSenderEndpoints();
 
 // Serve compiled TypeScript 7 + Lit PWA from wwwroot
 app.UseDefaultFiles();
-app.UseStaticFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = ctx =>
+    {
+        if (ctx.File.Name.Equals("index.html", StringComparison.OrdinalIgnoreCase))
+        {
+            ctx.Context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+        }
+    }
+});
 app.MapFallbackToFile("index.html");
 
 app.Run();

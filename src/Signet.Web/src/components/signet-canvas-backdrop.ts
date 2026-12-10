@@ -52,7 +52,7 @@ export function transpileCanvasTypeScript(sourceTs: string): string {
  *  3. Dedicated OffscreenCanvas Web Worker -> runs completely off the main UI thread so heavy frames
  *     or infinite loops cannot freeze Signet; a heartbeat watchdog forcibly terminates hung workers (>3.5s).
  */
-function buildSandboxSrcDoc(sessionId: string): string {
+function buildSandboxSrcDoc(sessionId: string, initialMode: 'dark' | 'light'): string {
   const safeSessionId = JSON.stringify(sessionId);
 
   // Worker bootstrap source (runs inside a null-origin blob: module Worker)
@@ -254,8 +254,12 @@ self.onmessage = async (event) => {
 <html>
 <head>
 <meta charset="utf-8" />
+<meta name="color-scheme" content="${initialMode}" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:; connect-src 'none'; img-src 'none'; media-src 'none'; font-src 'none'; frame-src 'none'; style-src 'unsafe-inline';" />
 <style>
+  :root {
+    color-scheme: ${initialMode};
+  }
   html, body, canvas {
     margin: 0;
     padding: 0;
@@ -410,6 +414,9 @@ window.addEventListener('message', async (event) => {
 
   if (msg.type === 'init') {
     teardown();
+    if (msg.theme && msg.theme.baseMode) {
+      document.documentElement.style.colorScheme = msg.theme.baseMode === 'light' ? 'light' : 'dark';
+    }
     workerPaused = Boolean(msg.paused);
     const canvas = replaceCanvasElement();
 
@@ -501,6 +508,9 @@ window.addEventListener('message', async (event) => {
   }
 
   if (msg.type === 'theme') {
+    if (msg.theme && msg.theme.baseMode) {
+      document.documentElement.style.colorScheme = msg.theme.baseMode === 'light' ? 'light' : 'dark';
+    }
     if (worker) worker.postMessage({ type: 'theme', theme: msg.theme });
     else fallbackTheme = msg.theme;
     return;
@@ -724,7 +734,10 @@ export class SignetCanvasBackdrop extends LitElement {
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
           : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      this.sandboxSrcDoc = buildSandboxSrcDoc(this.sessionId);
+      this.sandboxSrcDoc = buildSandboxSrcDoc(
+        this.sessionId,
+        this.theme?.baseMode === 'light' ? 'light' : 'dark'
+      );
     } else if (this.sandboxReady) {
       this.sendInitToSandbox(compiledJs);
     } else {
@@ -768,6 +781,7 @@ export class SignetCanvasBackdrop extends LitElement {
 
     const opacity = this.theme?.backgroundOpacity ?? 0.85;
     const blurPx = this.theme?.backgroundBlurPx ?? 0;
+    const mode = this.theme?.baseMode === 'light' ? 'light' : 'dark';
 
     return html`
       ${showImage
@@ -788,7 +802,7 @@ export class SignetCanvasBackdrop extends LitElement {
               referrerpolicy="no-referrer"
               tabindex="-1"
               aria-hidden="true"
-              style="opacity:${opacity};filter:${blurPx > 0 ? `blur(${blurPx}px)` : 'none'}"
+              style="color-scheme:${mode};opacity:${opacity};filter:${blurPx > 0 ? `blur(${blurPx}px)` : 'none'}"
               .srcdoc=${this.sandboxSrcDoc}
             ></iframe>
           `
