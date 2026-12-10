@@ -1034,7 +1034,7 @@ export class SignetThemesStudio extends LitElement {
         <section class="card">
           <h2>Monaco TypeScript Canvas Editor</h2>
           <p class="sub">
-            Full TypeScript IntelliSense for <code>SignetCanvasSetupApi</code> &amp; <code>SignetCanvasFrame</code> (<code>ctx</code>, <code>width</code>, <code>height</code>, <code>time</code>, <code>dt</code>, <code>theme</code>, <code>pointer</code>).
+            Full TypeScript IntelliSense for <code>SignetCanvasSetupApi</code> &amp; <code>SignetCanvasFrame</code> (<code>ctx</code>, <code>width</code>, <code>height</code>, <code>time</code>, <code>dt</code>, <code>theme</code>, <code>pointer</code>). Runs isolated inside a zero-network null-origin <strong>OffscreenCanvas Web Worker</strong> with automatic hang protection.
           </p>
 
           <div class="grid">

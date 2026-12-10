@@ -19,8 +19,9 @@ interface SignetCanvasPointer {
 }
 
 interface SignetCanvasSetupApi {
-  canvas: HTMLCanvasElement;
-  ctx: CanvasRenderingContext2D;
+  /** OffscreenCanvas inside the isolated background worker (or HTMLCanvasElement fallback) */
+  canvas: OffscreenCanvas | HTMLCanvasElement;
+  ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
   width: number;
   height: number;
   dpr: number;
