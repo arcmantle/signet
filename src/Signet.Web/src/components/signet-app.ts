@@ -68,6 +68,8 @@ export class SignetApp extends LitElement {
 
   private unsubscribeSse: (() => void) | null = null;
   private workspaceLoaded = false;
+  private openThreadSeq = 0;
+  private threadCache = new Map<string, ThreadDetail>();
 
   private readonly router = new SignetRouter(
     this,
@@ -564,8 +566,11 @@ export class SignetApp extends LitElement {
       ) {
         void this.loadMeta();
         void this.loadThreads();
+        if (typeof evt.payload.threadId === 'string') {
+          this.threadCache.delete(evt.payload.threadId);
+        }
         if (this.selectedThreadId && evt.payload.threadId === this.selectedThreadId) {
-          void this.openThread(this.selectedThreadId, false);
+          void this.openThread(this.selectedThreadId, false, true);
         }
       } else if (evt.type === 'account.sync') {
         void this.loadMeta();
@@ -584,8 +589,9 @@ export class SignetApp extends LitElement {
   private async handleTrustSenderDomain(e: CustomEvent<{ domain: string }>) {
     try {
       this.userSettings = await api.trustImageDomain(e.detail.domain);
+      this.threadCache.clear();
       if (this.selectedThreadId) {
-        await this.openThread(this.selectedThreadId, false);
+        await this.openThread(this.selectedThreadId, false, true);
       }
     } catch {
       // ignore failure; user already saw images in current session
@@ -633,6 +639,7 @@ export class SignetApp extends LitElement {
   }
 
   private async handleBulkAction(e: CustomEvent<BulkThreadActionPayload>) {
+    for (const id of e.detail.threadIds) this.threadCache.delete(id);
     await api.bulkThreadAction(e.detail);
     await Promise.all([this.loadThreads(), this.loadMeta()]);
     if (this.selectedThreadId && e.detail.threadIds.includes(this.selectedThreadId)) {
@@ -641,12 +648,13 @@ export class SignetApp extends LitElement {
         if (this.activeTag) this.navigateToTag(this.activeTag);
         else this.navigateToMail(this.activeView);
       } else {
-        await this.openThread(this.selectedThreadId, false);
+        await this.openThread(this.selectedThreadId, false, true);
       }
     }
   }
 
   private async handleSnoozeThread(e: CustomEvent<{ threadId: string; until: string | null }>) {
+    this.threadCache.delete(e.detail.threadId);
     await api.snoozeThread(e.detail.threadId, e.detail.until);
     await Promise.all([this.loadThreads(), this.loadMeta()]);
     if (this.selectedThreadId === e.detail.threadId) {
@@ -654,27 +662,57 @@ export class SignetApp extends LitElement {
         this.selectedThread = null;
         this.navigateToMail(this.activeView);
       } else {
-        await this.openThread(e.detail.threadId, false);
+        await this.openThread(e.detail.threadId, false, true);
       }
     }
   }
 
-  private async openThread(threadId: string, markRead = true) {
+  private cacheThread(detail: ThreadDetail) {
+    this.threadCache.delete(detail.id);
+    this.threadCache.set(detail.id, detail);
+    if (this.threadCache.size > 25) {
+      const oldestKey = this.threadCache.keys().next().value;
+      if (oldestKey) this.threadCache.delete(oldestKey);
+    }
+  }
+
+  private async openThread(threadId: string, markRead = true, bypassCache = false) {
+    const seq = ++this.openThreadSeq;
     this.selectedThreadId = threadId;
-    this.loadingThread = true;
+
+    // Instant 0ms swap from in-memory LRU cache if recently viewed, while refreshing silently if needed
+    const cached = !bypassCache ? this.threadCache.get(threadId) : undefined;
+    if (cached) {
+      this.selectedThread = cached;
+      this.loadingThread = false;
+    } else {
+      this.loadingThread = true;
+    }
+
     try {
       const detail = await api.getThread(threadId);
-      this.selectedThread = detail;
+      if (seq !== this.openThreadSeq) return; // stale request from fast j/k navigation
 
-      if (markRead && this.userSettings.markReadOnOpen && detail.unreadCount > 0) {
-        await api.updateThreadState(threadId, { isRead: true });
-        this.selectedThread = { ...detail, unreadCount: 0 };
-        void this.loadThreads();
-        void this.loadMeta();
+      const shouldMarkRead = markRead && this.userSettings.markReadOnOpen && detail.unreadCount > 0;
+      const effectiveDetail = shouldMarkRead ? { ...detail, unreadCount: 0 } : detail;
+
+      this.cacheThread(effectiveDetail);
+      this.selectedThread = effectiveDetail;
+      this.loadingThread = false;
+
+      if (shouldMarkRead) {
+        // Optimistically clear unread badge in the visible list immediately without waiting for network
+        this.threads = this.threads.map((t) => (t.id === threadId ? { ...t, unreadCount: 0 } : t));
+        void api
+          .updateThreadState(threadId, { isRead: true })
+          .then(() => {
+            void this.loadMeta();
+          })
+          .catch(() => undefined);
       }
     } catch {
-      this.selectedThread = null;
-    } finally {
+      if (seq !== this.openThreadSeq) return;
+      if (!cached) this.selectedThread = null;
       this.loadingThread = false;
     }
   }
@@ -683,6 +721,7 @@ export class SignetApp extends LitElement {
     e: CustomEvent<{ threadId: string; isRead?: boolean; isArchived?: boolean; isStarred?: boolean; isTrashed?: boolean }>
   ) {
     const { threadId, ...state } = e.detail;
+    this.threadCache.delete(threadId);
     await api.updateThreadState(threadId, state);
     await Promise.all([this.loadThreads(), this.loadMeta()]);
     if (this.selectedThreadId === threadId) {
@@ -694,27 +733,29 @@ export class SignetApp extends LitElement {
           this.navigateToMail(this.activeView);
         }
       } else {
-        await this.openThread(threadId, false);
+        await this.openThread(threadId, false, true);
       }
     }
   }
 
   private async handleToggleTag(e: CustomEvent<{ threadId: string; tagId: string; active: boolean }>) {
     const { threadId, tagId, active } = e.detail;
+    this.threadCache.delete(threadId);
     if (active) {
       await api.removeThreadTag(threadId, tagId);
     } else {
       await api.addThreadTag(threadId, tagId);
     }
-    await Promise.all([this.loadThreads(), this.loadMeta(), this.openThread(threadId, false)]);
+    await Promise.all([this.loadThreads(), this.loadMeta(), this.openThread(threadId, false, true)]);
   }
 
   private async handleTriageThread(e: CustomEvent<{ threadId: string }>) {
     const { threadId } = e.detail;
+    this.threadCache.delete(threadId);
     this.triagingThread = true;
     try {
       await api.triageThread(threadId);
-      await Promise.all([this.loadThreads(), this.loadMeta(), this.openThread(threadId, false)]);
+      await Promise.all([this.loadThreads(), this.loadMeta(), this.openThread(threadId, false, true)]);
     } finally {
       this.triagingThread = false;
     }

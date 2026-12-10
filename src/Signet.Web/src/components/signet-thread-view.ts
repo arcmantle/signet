@@ -1,5 +1,6 @@
 import { LitElement, css, html } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
+import { repeat } from 'lit/directives/repeat.js';
 import type { MessageDetail, TagItem, ThreadDetail, UserSettings } from '../api/types';
 import { DEFAULT_USER_SETTINGS } from '../api/types';
 import { formatBytes } from '../api/client';
@@ -28,6 +29,23 @@ export class SignetThreadView extends LitElement {
       min-height: 0;
       background: var(--bg-canvas);
       overflow: hidden;
+      position: relative;
+    }
+    .loading-bar {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      z-index: 30;
+      background: linear-gradient(90deg, transparent, var(--accent), var(--accent-gold, #d4af5a), transparent);
+      background-size: 200% 100%;
+      animation: signet-shimmer 1.1s linear infinite;
+      pointer-events: none;
+    }
+    @keyframes signet-shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
     }
     .empty {
       flex: 1;
@@ -332,8 +350,13 @@ export class SignetThreadView extends LitElement {
 
   protected updated(changed: Map<string, unknown>) {
     if (changed.has('thread')) {
-      const container = this.renderRoot.querySelector<HTMLElement>('.messages');
-      if (container) container.scrollTop = 0;
+      const prev = changed.get('thread') as ThreadDetail | null | undefined;
+      if (prev?.id !== this.thread?.id) {
+        this.showTagPicker = false;
+        this.showSnoozePicker = false;
+        const container = this.renderRoot.querySelector<HTMLElement>('.messages');
+        if (container) container.scrollTop = 0;
+      }
     }
   }
 
@@ -441,11 +464,10 @@ export class SignetThreadView extends LitElement {
   }
 
   render() {
-    if (this.loading) {
-      return html`<div class="empty"><div class="empty-inner">Loading conversation…</div></div>`;
-    }
-
     if (!this.thread) {
+      if (this.loading) {
+        return html`<div class="empty"><div class="empty-inner">Loading conversation…</div></div>`;
+      }
       return html`
         <div class="empty">
           <div class="empty-inner">
@@ -469,6 +491,7 @@ export class SignetThreadView extends LitElement {
     const activeTags = this.threadTagIds();
 
     return html`
+      ${this.loading ? html`<div class="loading-bar"></div>` : null}
       <div class="header">
         <div class="header-top">
           <button class="back-btn" @click=${() => this.emit('close-thread')}>← Back</button>
@@ -658,7 +681,10 @@ export class SignetThreadView extends LitElement {
       </div>
 
       <div class="messages">
-        ${t.messages.map((m) => {
+        ${repeat(
+          t.messages,
+          (m) => m.id,
+          (m) => {
           const hasHtml = Boolean(m.bodyHtmlSanitized && m.bodyHtmlSanitized.trim().length > 0);
           const explicitPlain = this.plainTextModeMap[m.id];
           const usePlain = !hasHtml
