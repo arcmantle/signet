@@ -231,6 +231,8 @@ export class SignetThreadList extends LitElement {
         min-height: 0;
         overflow-y: auto;
         overscroll-behavior: contain;
+        container-type: inline-size;
+        container-name: thread-list;
       }
       .row {
         padding: 12px 14px;
@@ -254,25 +256,25 @@ export class SignetThreadList extends LitElement {
       :host([wide]) {
         border-right: none;
       }
-      @media (min-width: 901px) {
-        :host([wide]) .row {
+      @container thread-list (min-width: 620px) {
+        .row {
           flex-direction: row;
           align-items: center;
           gap: 12px;
           padding: 9px 16px;
         }
-        :host([wide][compact]) .row {
+        .row.compact {
           padding: 6px 14px;
         }
-        :host([wide]) .row-head {
-          width: 220px;
+        .row-head {
+          width: 190px;
           flex-shrink: 0;
         }
-        :host([wide]) .row-head .time.date-col,
-        :host([wide]) .row-head .att-col {
+        .row-head .time.date-col,
+        .row-head .att-col {
           display: none;
         }
-        :host([wide]) .wide-content {
+        .wide-content {
           flex: 1;
           min-width: 0;
           display: flex;
@@ -280,26 +282,34 @@ export class SignetThreadList extends LitElement {
           gap: 8px;
           overflow: hidden;
         }
-        :host([wide]) .subject {
+        .subject {
           flex-shrink: 0;
           max-width: 48%;
         }
-        :host([wide]) .snippet {
+        .snippet {
           flex: 1;
           min-width: 0;
         }
-        :host([wide]) .meta-row {
+        .meta-row {
           margin-top: 0;
           flex-shrink: 0;
-          max-width: 260px;
+          max-width: 180px;
           flex-wrap: nowrap;
           overflow: hidden;
         }
-        :host([wide]) .wide-right {
+        .wide-right {
           display: inline-flex;
           align-items: center;
           gap: 8px;
           flex-shrink: 0;
+        }
+      }
+      @container thread-list (min-width: 820px) {
+        .row-head {
+          width: 220px;
+        }
+        .meta-row {
+          max-width: 260px;
         }
       }
       .wide-right {
@@ -703,7 +713,7 @@ export class SignetThreadList extends LitElement {
                   const isChecked = this.selectedIds.has(t.id);
                   return html`
                     <div
-                      class="row ${t.unreadCount > 0 ? 'unread' : ''} ${t.id === this.selectedThreadId ? 'selected' : ''} ${isChecked ? 'checked' : ''}"
+                      class="row ${t.unreadCount > 0 ? 'unread' : ''} ${t.id === this.selectedThreadId ? 'selected' : ''} ${isChecked ? 'checked' : ''} ${this.compact ? 'compact' : ''}"
                       @click=${() =>
                         this.dispatchEvent(
                           new CustomEvent('select-thread', { detail: { threadId: t.id }, bubbles: true, composed: true })
