@@ -127,7 +127,7 @@ export class SignetChatDrawer extends LitElement {
       align-self: flex-end;
       max-width: 88%;
       background: var(--accent-soft);
-      border: 1px solid rgba(225, 29, 72, 0.35);
+      border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
       color: var(--text-primary);
     }
     .bubble.assistant {

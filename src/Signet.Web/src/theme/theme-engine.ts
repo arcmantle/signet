@@ -18,9 +18,10 @@ export const DESIGN_TOKENS: DesignTokenMeta[] = [
   { key: '--text-secondary', label: 'Secondary Text', group: 'Text', isColor: true },
   { key: '--text-muted', label: 'Muted Text', group: 'Text', isColor: true },
 
-  { key: '--accent', label: 'Primary Accent', group: 'Accent & Status', isColor: true },
+  { key: '--accent', label: 'Primary Accent (Burgundy)', group: 'Accent & Status', isColor: true },
   { key: '--accent-hover', label: 'Accent Hover', group: 'Accent & Status', isColor: true },
   { key: '--accent-soft', label: 'Accent Soft Tint', group: 'Accent & Status', isColor: false },
+  { key: '--accent-gold', label: 'Secondary Gold Accent', group: 'Accent & Status', isColor: true },
   { key: '--success', label: 'Success', group: 'Accent & Status', isColor: true },
   { key: '--warning', label: 'Warning', group: 'Accent & Status', isColor: true },
   { key: '--danger', label: 'Danger', group: 'Accent & Status', isColor: true },
@@ -29,7 +30,7 @@ export const DESIGN_TOKENS: DesignTokenMeta[] = [
   { key: '--border-strong', label: 'Strong Border', group: 'Borders', isColor: false },
 ];
 
-const CACHE_KEY = 'signet.activeTheme.v1';
+const CACHE_KEY = 'signet.activeTheme.v2';
 
 let currentTheme: ThemeItem | null = null;
 

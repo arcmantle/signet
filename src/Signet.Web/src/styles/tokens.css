@@ -1,25 +1,27 @@
 :root {
   color-scheme: dark;
 
-  --bg-base: #0b0e14;
-  --bg-canvas: #0b0e14;
-  --bg-surface: #121721;
-  --bg-elevated: #181f2c;
-  --bg-hover: #1f2939;
-  --bg-active: #242f42;
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
+  --bg-base: #0c0a0d;
+  --bg-canvas: #0c0a0d;
+  --bg-surface: #141015;
+  --bg-elevated: #1c161e;
+  --bg-hover: #251d27;
+  --bg-active: #2e2028;
+  --border-subtle: rgba(212, 175, 90, 0.11);
+  --border-strong: rgba(212, 175, 90, 0.24);
 
-  --text-primary: #f1f5f9;
-  --text-secondary: #94a3b8;
-  --text-muted: #64748b;
+  --text-primary: #f5f1ec;
+  --text-secondary: #a89ea6;
+  --text-muted: #766a73;
 
-  --accent: #e11d48;
-  --accent-soft: rgba(225, 29, 72, 0.16);
-  --accent-hover: #f43f5e;
+  --accent: #9b1c2e;
+  --accent-soft: rgba(155, 28, 46, 0.22);
+  --accent-hover: #b82338;
+  --accent-gold: #d4af5a;
+  --accent-gold-soft: rgba(212, 175, 90, 0.16);
   --success: #10b981;
-  --warning: #f59e0b;
-  --danger: #ef4444;
+  --warning: #d4af5a;
+  --danger: #dc2626;
 
   --surface-backdrop: none;
 

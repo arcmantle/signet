@@ -719,7 +719,7 @@ export class SignetThemesStudio extends LitElement {
                 <div class="swatch-bar">
                   <span class="swatch" style="background:${t.tokens['--bg-canvas'] || '#000'}"></span>
                   <span class="swatch" style="background:${t.tokens['--bg-surface'] || '#111'}"></span>
-                  <span class="swatch" style="background:${t.tokens['--accent'] || '#e11d48'}"></span>
+                  <span class="swatch" style="background:${t.tokens['--accent'] || '#9b1c2e'}"></span>
                   <span class="swatch" style="background:${t.tokens['--text-primary'] || '#fff'}"></span>
                 </div>
               </div>

@@ -109,7 +109,7 @@ export class SignetDrafts extends LitElement {
         padding: 2px 7px;
         border-radius: 999px;
         background: var(--accent-soft);
-        color: #fda4af;
+        color: var(--accent-gold, #d4af5a);
         font-weight: 600;
       }
       .empty {

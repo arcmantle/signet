@@ -698,7 +698,7 @@ export class SignetCanvasBackdrop extends LitElement {
     const tokens = this.theme?.tokens ?? {};
     return {
       baseMode: this.theme?.baseMode === 'light' ? 'light' : 'dark',
-      accent: tokens['--accent'] || '#e11d48',
+      accent: tokens['--accent'] || '#9b1c2e',
       bgCanvas: tokens['--bg-canvas'] || '#0b0e14',
       bgSurface: tokens['--bg-surface'] || '#121721',
       textPrimary: tokens['--text-primary'] || '#f1f5f9',

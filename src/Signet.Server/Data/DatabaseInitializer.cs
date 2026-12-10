@@ -304,7 +304,7 @@ public static class DatabaseInitializer
                           const { ctx, width, height, dt, theme, pointer } = frame;
                           ctx.clearRect(0, 0, width, height);
 
-                          const accent = theme.accent || '#e11d48';
+                          const accent = theme.accent || '#9b1c2e';
                           const isDark = theme.baseMode === 'dark';
                           ctx.globalCompositeOperation = isDark ? 'lighter' : 'multiply';
 
@@ -379,7 +379,7 @@ public static class DatabaseInitializer
                           const { ctx, width, height, dt, theme, pointer } = frame;
                           ctx.clearRect(0, 0, width, height);
 
-                          const accent = theme.accent || '#e11d48';
+                          const accent = theme.accent || '#9b1c2e';
                           const isDark = theme.baseMode === 'dark';
                           const dotColor = isDark ? 'rgba(241,245,249,0.55)' : 'rgba(15,23,42,0.35)';
                           const maxDist = 145;
@@ -433,12 +433,58 @@ public static class DatabaseInitializer
             await db.SaveChangesAsync(ct);
         }
 
+        const string darkTokensJson = """
+            {
+              "--bg-canvas": "#0c0a0d",
+              "--bg-surface": "#141015",
+              "--bg-elevated": "#1c161e",
+              "--bg-hover": "#251d27",
+              "--bg-active": "#2e2028",
+              "--border-subtle": "rgba(212, 175, 90, 0.11)",
+              "--border-strong": "rgba(212, 175, 90, 0.24)",
+              "--text-primary": "#f5f1ec",
+              "--text-secondary": "#a89ea6",
+              "--text-muted": "#766a73",
+              "--accent": "#9b1c2e",
+              "--accent-soft": "rgba(155, 28, 46, 0.22)",
+              "--accent-hover": "#b82338",
+              "--accent-gold": "#d4af5a",
+              "--accent-gold-soft": "rgba(212, 175, 90, 0.16)",
+              "--success": "#10b981",
+              "--warning": "#d4af5a",
+              "--danger": "#dc2626"
+            }
+            """;
+
+        const string lightTokensJson = """
+            {
+              "--bg-canvas": "#f7f4ee",
+              "--bg-surface": "#fffdf9",
+              "--bg-elevated": "#f1ece2",
+              "--bg-hover": "#e9e2d5",
+              "--bg-active": "#e2d7c7",
+              "--border-subtle": "rgba(127, 21, 38, 0.10)",
+              "--border-strong": "rgba(166, 124, 46, 0.28)",
+              "--text-primary": "#1c1417",
+              "--text-secondary": "#5c4d52",
+              "--text-muted": "#827378",
+              "--accent": "#7f1526",
+              "--accent-soft": "rgba(127, 21, 38, 0.12)",
+              "--accent-hover": "#9e1c31",
+              "--accent-gold": "#a67c2e",
+              "--accent-gold-soft": "rgba(166, 124, 46, 0.15)",
+              "--success": "#059669",
+              "--warning": "#b47b24",
+              "--danger": "#b91c1c"
+            }
+            """;
+
         if (!await db.Themes.AnyAsync(ct))
         {
             db.Themes.AddRange(
                 new ThemeDefinition
                 {
-                    Name = "Obsidian Dark",
+                    Name = "Signet Burgundy Dark",
                     Slug = "dark",
                     BaseMode = "dark",
                     IsSystem = true,
@@ -448,30 +494,11 @@ public static class DatabaseInitializer
                     BackgroundBlurPx = 0,
                     SurfaceOpacity = 0.86,
                     SurfaceBlurPx = 14,
-                    TokensJson = """
-                        {
-                          "--bg-canvas": "#0b0e14",
-                          "--bg-surface": "#121721",
-                          "--bg-elevated": "#181f2c",
-                          "--bg-hover": "#1f2939",
-                          "--bg-active": "#242f42",
-                          "--border-subtle": "rgba(255, 255, 255, 0.08)",
-                          "--border-strong": "rgba(255, 255, 255, 0.16)",
-                          "--text-primary": "#f1f5f9",
-                          "--text-secondary": "#94a3b8",
-                          "--text-muted": "#64748b",
-                          "--accent": "#e11d48",
-                          "--accent-soft": "rgba(225, 29, 72, 0.16)",
-                          "--accent-hover": "#f43f5e",
-                          "--success": "#10b981",
-                          "--warning": "#f59e0b",
-                          "--danger": "#ef4444"
-                        }
-                        """
+                    TokensJson = darkTokensJson
                 },
                 new ThemeDefinition
                 {
-                    Name = "Archival Light",
+                    Name = "Archival Parchment Light",
                     Slug = "light",
                     BaseMode = "light",
                     IsSystem = true,
@@ -481,29 +508,37 @@ public static class DatabaseInitializer
                     BackgroundBlurPx = 0,
                     SurfaceOpacity = 0.88,
                     SurfaceBlurPx = 14,
-                    TokensJson = """
-                        {
-                          "--bg-canvas": "#f6f5f2",
-                          "--bg-surface": "#ffffff",
-                          "--bg-elevated": "#f1efe9",
-                          "--bg-hover": "#eae7df",
-                          "--bg-active": "#e2ded4",
-                          "--border-subtle": "rgba(15, 23, 42, 0.09)",
-                          "--border-strong": "rgba(15, 23, 42, 0.18)",
-                          "--text-primary": "#111827",
-                          "--text-secondary": "#475569",
-                          "--text-muted": "#64748b",
-                          "--accent": "#be123c",
-                          "--accent-soft": "rgba(190, 18, 60, 0.12)",
-                          "--accent-hover": "#e11d48",
-                          "--success": "#059669",
-                          "--warning": "#d97706",
-                          "--danger": "#dc2626"
-                        }
-                        """
+                    TokensJson = lightTokensJson
                 }
             );
             await db.SaveChangesAsync(ct);
+        }
+        else
+        {
+            // Upgrade unmodified built-in themes from legacy rose-pink (#e11d48 / #be123c) to Blood Burgundy & Gold
+            var systemThemes = await db.Themes.Where(t => t.IsSystem).ToListAsync(ct);
+            var changed = false;
+            foreach (var t in systemThemes)
+            {
+                if (t.Slug == "dark" && t.TokensJson.Contains("#e11d48", StringComparison.OrdinalIgnoreCase))
+                {
+                    t.Name = "Signet Burgundy Dark";
+                    t.TokensJson = darkTokensJson;
+                    t.UpdatedAt = DateTimeOffset.UtcNow;
+                    changed = true;
+                }
+                else if (t.Slug == "light" && t.TokensJson.Contains("#be123c", StringComparison.OrdinalIgnoreCase))
+                {
+                    t.Name = "Archival Parchment Light";
+                    t.TokensJson = lightTokensJson;
+                    t.UpdatedAt = DateTimeOffset.UtcNow;
+                    changed = true;
+                }
+            }
+            if (changed)
+            {
+                await db.SaveChangesAsync(ct);
+            }
         }
     }
 }

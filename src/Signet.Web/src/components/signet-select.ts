@@ -152,7 +152,7 @@ export class SignetSelect extends LitElement {
     }
 
     .option.selected.highlighted {
-      background: rgba(225, 29, 72, 0.28);
+      background: color-mix(in srgb, var(--accent) 30%, transparent);
     }
 
     .option:disabled {

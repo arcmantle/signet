@@ -15,7 +15,10 @@ export class SignetLogin extends LitElement {
       place-items: center;
       min-height: 100dvh;
       padding: 24px;
-      background: radial-gradient(circle at top, rgba(225, 29, 72, 0.14), transparent 55%), var(--bg-canvas);
+      background:
+        radial-gradient(circle at 30% 10%, rgba(155, 28, 46, 0.24), transparent 52%),
+        radial-gradient(circle at 75% 15%, rgba(212, 175, 90, 0.12), transparent 48%),
+        var(--bg-canvas);
     }
     .card {
       width: 100%;
@@ -33,8 +36,9 @@ export class SignetLogin extends LitElement {
       margin-bottom: 8px;
     }
     .brand img {
-      width: 36px;
-      height: 36px;
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
     }
     h1 {
       margin: 0;
@@ -116,7 +120,7 @@ export class SignetLogin extends LitElement {
     return html`
       <form class="card" @submit=${this.handleSubmit}>
         <div class="brand">
-          <img src="/icon.svg" alt="Signet" />
+          <img src="/icon.svg?v=2" alt="Signet" />
           <h1>Signet</h1>
         </div>
         <p>Your sovereign email archive &amp; AI mailroom.</p>

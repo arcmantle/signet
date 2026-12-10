@@ -47,14 +47,20 @@ export class SignetSidebar extends LitElement {
     .brand {
       display: flex;
       align-items: center;
-      gap: 9px;
+      gap: 10px;
       font-weight: 700;
       font-size: 16px;
-      letter-spacing: -0.02em;
+      letter-spacing: -0.01em;
     }
     .brand img {
-      width: 24px;
-      height: 24px;
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+    }
+    .brand span {
+      background: linear-gradient(120deg, var(--text-primary) 35%, var(--accent-gold, #d4af5a) 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
     }
     .compose-wrap {
       padding: 0 12px 12px;
@@ -67,15 +73,17 @@ export class SignetSidebar extends LitElement {
       gap: 8px;
       padding: 10px 14px;
       border-radius: var(--radius-md);
-      border: none;
-      background: var(--accent);
-      color: #fff;
+      border: 1px solid color-mix(in srgb, var(--accent-gold, #d4af5a) 35%, transparent);
+      background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 70%, #2b040a));
+      color: #fdf8ee;
       font-weight: 600;
       font-size: 13px;
       cursor: pointer;
+      box-shadow: inset 0 1px 0 rgba(245, 223, 156, 0.25);
     }
     .compose-btn:hover {
-      background: var(--accent-hover);
+      background: linear-gradient(135deg, var(--accent-hover), var(--accent));
+      border-color: color-mix(in srgb, var(--accent-gold, #d4af5a) 55%, transparent);
     }
     .scroll {
       flex: 1;
@@ -133,7 +141,8 @@ export class SignetSidebar extends LitElement {
     }
     .nav-item.active .badge {
       background: var(--accent-soft);
-      color: #fda4af;
+      color: var(--accent-gold, #d4af5a);
+      border: 1px solid color-mix(in srgb, var(--accent-gold, #d4af5a) 32%, transparent);
     }
     .dot {
       width: 8px;
@@ -296,7 +305,7 @@ export class SignetSidebar extends LitElement {
     return html`
       <div class="header">
         <div class="brand">
-          <img src="/icon.svg" alt="Signet" />
+          <img src="/icon.svg?v=2" alt="Signet" />
           <span>Signet</span>
         </div>
         <div style="display:flex;align-items:center;gap:6px">

@@ -34,7 +34,7 @@ export class SignetHelpTrigger extends LitElement {
     button:hover {
       background: var(--accent-soft);
       border-color: var(--accent);
-      color: #fda4af;
+      color: var(--accent-gold, #d4af5a);
     }
     button:focus-visible {
       outline: 2px solid var(--accent);

@@ -79,7 +79,7 @@ export class SignetHelpDrawer extends LitElement {
       font-size: 11px;
       font-weight: 600;
       background: var(--accent-soft);
-      color: #fda4af;
+      color: var(--accent-gold, #d4af5a);
       margin-bottom: 6px;
     }
     h2 {

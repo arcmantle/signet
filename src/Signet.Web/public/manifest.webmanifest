@@ -3,8 +3,8 @@
   "short_name": "Signet",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0e1116",
-  "theme_color": "#0e1116",
+  "background_color": "#0d0a0c",
+  "theme_color": "#7f1022",
   "icons": [
     {
       "src": "/icon.svg",
