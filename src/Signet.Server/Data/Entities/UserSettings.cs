@@ -18,5 +18,8 @@ public sealed class UserSettings
     /// <summary>split-right | split-bottom | list-only | drawer</summary>
     public string InboxLayout { get; set; } = "split-right";
 
+    /// <summary>Optional PBKDF2-SHA256 passphrase override set in-app; overrides Signet__Passphrase env var when present.</summary>
+    public string? PassphraseHash { get; set; }
+
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

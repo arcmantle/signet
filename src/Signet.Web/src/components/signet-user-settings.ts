@@ -16,6 +16,13 @@ export class SignetUserSettings extends LitElement {
   @state() private tokens: ApiTokenItem[] = [];
   @state() private newTokenName = 'External AI Agent (MCP)';
   @state() private newlyCreatedToken = '';
+  @state() private currentPassphrase = '';
+  @state() private newPassphrase = '';
+  @state() private confirmPassphrase = '';
+  @state() private showPassphrases = false;
+  @state() private passphraseSaving = false;
+  @state() private passphraseFeedback = '';
+  @state() private passphraseError = false;
 
   static styles = [
     shadowReset,
@@ -112,14 +119,56 @@ export class SignetUserSettings extends LitElement {
         accent-color: var(--accent);
         cursor: pointer;
       }
-      input[type='text'] {
+      input[type='text'],
+      input[type='password'] {
         flex: 1;
+        width: 100%;
         padding: 8px 11px;
         border-radius: var(--radius-md);
         border: 1px solid var(--border-strong);
         background: var(--bg-canvas);
         color: var(--text-primary);
         font-size: 13px;
+      }
+      .passphrase-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 12px;
+      }
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .field label {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text-secondary);
+      }
+      .passphrase-actions {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-top: 14px;
+        flex-wrap: wrap;
+      }
+      .status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+        border: 1px solid var(--border-strong);
+        background: var(--bg-elevated);
+        color: var(--text-secondary);
+      }
+      .status-pill.custom {
+        border-color: rgba(16, 185, 129, 0.4);
+        background: rgba(16, 185, 129, 0.12);
+        color: var(--success);
       }
       .domain-box {
         margin-top: 10px;
@@ -303,6 +352,46 @@ export class SignetUserSettings extends LitElement {
   private async removeTrustedDomain(domain: string) {
     const nextDomains = this.draft.trustedImageDomains.filter((d) => d !== domain);
     await this.persist({ ...this.draft, trustedImageDomains: nextDomains }, `Removed ${domain}.`);
+  }
+
+  private async handleChangePassphrase(e: Event) {
+    e.preventDefault();
+    this.passphraseFeedback = '';
+    this.passphraseError = false;
+
+    if (!this.currentPassphrase) {
+      this.passphraseFeedback = 'Enter your current passphrase.';
+      this.passphraseError = true;
+      return;
+    }
+    if (this.newPassphrase.length < 8) {
+      this.passphraseFeedback = 'New passphrase must be at least 8 characters.';
+      this.passphraseError = true;
+      return;
+    }
+    if (this.newPassphrase !== this.confirmPassphrase) {
+      this.passphraseFeedback = 'New passphrase and confirmation do not match.';
+      this.passphraseError = true;
+      return;
+    }
+
+    this.passphraseSaving = true;
+    try {
+      const res = await api.changePassphrase(this.currentPassphrase, this.newPassphrase);
+      this.currentPassphrase = '';
+      this.newPassphrase = '';
+      this.confirmPassphrase = '';
+      this.draft = { ...this.draft, hasCustomPassphrase: res.hasCustomPassphrase };
+      this.dispatchEvent(
+        new CustomEvent<UserSettings>('settings-updated', { detail: this.draft, bubbles: true, composed: true })
+      );
+      this.passphraseFeedback = 'Passphrase updated. Use your new passphrase the next time you sign in.';
+    } catch (err) {
+      this.passphraseFeedback = (err as Error).message;
+      this.passphraseError = true;
+    } finally {
+      this.passphraseSaving = false;
+    }
   }
 
   private navTo(path: string) {
@@ -507,6 +596,77 @@ export class SignetUserSettings extends LitElement {
               <span>${s.keyboardShortcutsEnabled ? 'Enabled' : 'Disabled'}</span>
             </label>
           </div>
+        </section>
+
+        <section class="card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px;flex-wrap:wrap">
+            <h2 style="margin:0">🔐 Security &amp; Passphrase</h2>
+            <span class="status-pill ${s.hasCustomPassphrase ? 'custom' : ''}">
+              ${s.hasCustomPassphrase ? '✓ Custom passphrase active' : 'Using SIGNET_PASSPHRASE env default'}
+            </span>
+          </div>
+          <p class="sub">
+            Change the passphrase used to sign in to Signet. Stored as a salted PBKDF2-SHA256 hash in PostgreSQL and overrides
+            <code>SIGNET_PASSPHRASE</code> immediately without restarting the container.
+          </p>
+
+          ${this.passphraseFeedback
+            ? html`<div class="feedback ${this.passphraseError ? 'error' : ''}" style="margin-bottom:12px">
+                ${this.passphraseFeedback}
+              </div>`
+            : null}
+
+          <form @submit=${this.handleChangePassphrase}>
+            <div class="passphrase-grid">
+              <div class="field">
+                <label for="current-passphrase">Current Passphrase</label>
+                <input
+                  id="current-passphrase"
+                  type=${this.showPassphrases ? 'text' : 'password'}
+                  autocomplete="current-password"
+                  placeholder="Current passphrase"
+                  .value=${this.currentPassphrase}
+                  @input=${(e: InputEvent) => (this.currentPassphrase = (e.target as HTMLInputElement).value)}
+                />
+              </div>
+              <div class="field">
+                <label for="new-passphrase">New Passphrase</label>
+                <input
+                  id="new-passphrase"
+                  type=${this.showPassphrases ? 'text' : 'password'}
+                  autocomplete="new-password"
+                  placeholder="At least 8 characters"
+                  .value=${this.newPassphrase}
+                  @input=${(e: InputEvent) => (this.newPassphrase = (e.target as HTMLInputElement).value)}
+                />
+              </div>
+              <div class="field">
+                <label for="confirm-passphrase">Confirm New Passphrase</label>
+                <input
+                  id="confirm-passphrase"
+                  type=${this.showPassphrases ? 'text' : 'password'}
+                  autocomplete="new-password"
+                  placeholder="Repeat new passphrase"
+                  .value=${this.confirmPassphrase}
+                  @input=${(e: InputEvent) => (this.confirmPassphrase = (e.target as HTMLInputElement).value)}
+                />
+              </div>
+            </div>
+
+            <div class="passphrase-actions">
+              <label class="toggle-wrap">
+                <input
+                  type="checkbox"
+                  .checked=${this.showPassphrases}
+                  @change=${(e: Event) => (this.showPassphrases = (e.target as HTMLInputElement).checked)}
+                />
+                <span>Show passphrases</span>
+              </label>
+              <button class="btn primary" type="submit" ?disabled=${this.passphraseSaving}>
+                ${this.passphraseSaving ? 'Updating…' : 'Update Passphrase'}
+              </button>
+            </div>
+          </form>
         </section>
 
         <section class="card">

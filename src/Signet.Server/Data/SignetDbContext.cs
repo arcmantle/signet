@@ -258,6 +258,7 @@ public sealed class SignetDbContext(DbContextOptions<SignetDbContext> options) :
             b.HasKey(x => x.Id);
             b.Property(x => x.RemoteImagePolicy).HasMaxLength(32);
             b.Property(x => x.DefaultBodyFormat).HasMaxLength(16);
+            b.Property(x => x.PassphraseHash).HasMaxLength(256);
             b.Property(x => x.InboxLayout).HasMaxLength(24);
             b.Property(x => x.TrustedImageDomainsJson).HasColumnType("jsonb");
         });

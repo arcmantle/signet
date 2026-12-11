@@ -470,4 +470,25 @@ public sealed class SignetCoreTests
         Assert.Single(parsed.Attachments);
         Assert.Equal("report.csv", parsed.Attachments[0].FileName);
     }
+
+    [Fact]
+    public void PassphraseHasher_HashesSaltedPbkdf2AndOverridesEnvFallback()
+    {
+        // Fallback to env passphrase when no custom hash is stored
+        Assert.True(PassphraseHasher.Verify("signet-dev-passphrase", null, "signet-dev-passphrase"));
+        Assert.False(PassphraseHasher.Verify("wrong-passphrase", null, "signet-dev-passphrase"));
+
+        // Salted PBKDF2-SHA256 hash produces unique values per call and overrides env fallback
+        var hash1 = PassphraseHasher.Hash("correct-horse-battery-staple");
+        var hash2 = PassphraseHasher.Hash("correct-horse-battery-staple");
+        Assert.NotEqual(hash1, hash2);
+        Assert.StartsWith("pbkdf2-sha256$", hash1);
+
+        Assert.True(PassphraseHasher.Verify("correct-horse-battery-staple", hash1, "signet-dev-passphrase"));
+        Assert.False(PassphraseHasher.Verify("signet-dev-passphrase", hash1, "signet-dev-passphrase"));
+        Assert.False(PassphraseHasher.Verify("wrong", hash1, "signet-dev-passphrase"));
+
+        // Malformed stored hashes fail closed without throwing
+        Assert.False(PassphraseHasher.Verify("anything", "not-a-valid-hash", "anything"));
+    }
 }

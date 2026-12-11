@@ -154,6 +154,7 @@ public static class SettingsEndpoints
             s.ShowAiSummariesInList,
             s.CompactListDensity,
             s.InboxLayout,
+            HasCustomPassphrase = !string.IsNullOrWhiteSpace(s.PassphraseHash),
             s.UpdatedAt
         };
 }

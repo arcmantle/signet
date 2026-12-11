@@ -69,6 +69,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ passphrase }),
     }),
+  changePassphrase: (currentPassphrase: string, newPassphrase: string) =>
+    request<{ changed: boolean; hasCustomPassphrase: boolean }>('/api/auth/passphrase', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassphrase, newPassphrase }),
+    }),
   logout: () => request<AuthStatus>('/api/auth/logout', { method: 'POST' }),
 
   getAccounts: () => request<AccountItem[]>('/api/accounts'),

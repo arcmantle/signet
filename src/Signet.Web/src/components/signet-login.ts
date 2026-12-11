@@ -110,7 +110,7 @@ export class SignetLogin extends LitElement {
       await api.login(this.passphrase);
       this.dispatchEvent(new CustomEvent('authenticated', { bubbles: true, composed: true }));
     } catch {
-      this.error = 'Invalid passphrase. Check SIGNET_PASSPHRASE in your container environment.';
+      this.error = 'Invalid passphrase. Please try again.';
     } finally {
       this.loading = false;
     }

@@ -2,6 +2,7 @@ export interface AuthStatus {
   authenticated: boolean;
   trustTailscale: boolean;
   user: string | null;
+  hasCustomPassphrase?: boolean;
 }
 
 export interface EmailAddress {
@@ -542,6 +543,7 @@ export interface UserSettings {
   showAiSummariesInList: boolean;
   compactListDensity: boolean;
   inboxLayout?: InboxLayout;
+  hasCustomPassphrase?: boolean;
   updatedAt?: string;
 }
 

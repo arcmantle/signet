@@ -123,6 +123,7 @@ app.Use(async (ctx, next) =>
         var path = ctx.Request.Path.Value ?? "";
         var method = ctx.Request.Method;
         if (path.Equals("/api/messages/send", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("/api/auth/passphrase", StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith("/api/tokens", StringComparison.OrdinalIgnoreCase) ||
             (path.StartsWith("/api/accounts", StringComparison.OrdinalIgnoreCase) && !HttpMethods.IsGet(method)))
         {
